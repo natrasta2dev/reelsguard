@@ -27,8 +27,16 @@ sans modifier les applications et sans collecter aucune donnée.
 - **Pause forcée** après un temps de visionnage continu (15 min → 5 min de pause par défaut).
 - **Écran « Respire »** de quelques secondes avant chaque ouverture, pour casser le réflexe.
 - **Mode strict** : réglages verrouillés, déverrouillage après 2 min d'attente, impossible de couper le service sur un coup de tête.
-- **Historique** des 7 derniers jours, moyenne, détail par app et **série** de jours sous la limite.
+- **Ami garant** : en mode strict, le code d'un ami remplace l'attente de 2 min.
+- **Quota de vidéos** par jour et **friction progressive** : après 10 min d'affilée, chaque vidéo se fait attendre un peu plus.
+- **Intention du jour** : « Combien de temps tu veux y passer ? » à la première ouverture.
+- **Mode Focus** (bouton et tuile des réglages rapides) et **notifications mises en attente** pendant les blocages.
+- **Alternatives au blocage** : tes « bonnes apps » ou une idée d'activité à la place.
+- **Temps récupéré**, **badges, niveaux et défis**, **banque de temps** pour le week-end, **ressenti** après scroll.
+- **Statistiques** sur 7 ou 30 jours, comparaison avec la semaine précédente, détail par app et **série** de jours sous la limite.
+- **Anti-triche** : changer l'heure du téléphone ne remet pas les compteurs à zéro.
 - **Widget** d'écran d'accueil et **notification discrète** du temps restant.
+- **Export / import** des réglages, **français et anglais**, tablettes et TalkBack.
 - **Mises à jour** : notification pour une version mineure, mise à jour obligatoire pour une version majeure.
 
 ## Deux éditions
@@ -38,8 +46,8 @@ sans modifier les applications et sans collecter aucune donnée.
 | Pour qui | Toi, pour arrêter de scroller | Un parent, pour le téléphone de son enfant |
 | Protection des réglages | Mode strict (attente de 2 min) | Code parent |
 | Anti-contournement | Pages Paramètres protégées en mode strict | Paramètres, désinstallation, forcer l'arrêt, navigation privée |
-| En plus | — | N'importe quelle app, couvre-feu, temps scolaire, demande de temps, rapport |
-| Téléchargement | Releases `vX.Y.Z` | Releases `famille-vX.Y.Z` (branche `ReelGuardFamille`) |
+| En plus | Ami garant | N'importe quelle app, catégories, couvre-feu, temps scolaire, mode devoirs, sites bloqués et filtre adulte, tâches récompensées, plusieurs parents, résumé de la semaine |
+| Téléchargement | Releases `vX.Y.Z` | Releases `famille-vX.Y.Z` |
 
 Les deux éditions partagent le même code (variantes Gradle `perso` et `famille`), peuvent être installées côte à côte, et ne collectent aucune donnée. Détails de l'édition Famille : [CHANGELOG-FAMILLE.md](CHANGELOG-FAMILLE.md).
 
@@ -65,6 +73,7 @@ Par défaut, seuls **Instagram, YouTube et TikTok** sont surveillés ; les autre
 ## Installation
 
 1. Sur ton téléphone, télécharge `ReelsGuard-vX.Y.Z.apk` depuis la [dernière release](https://github.com/natrasta2dev/reelsguard/releases/latest) et ouvre-le.
+   Tu peux aussi l'installer et le garder à jour avec [Obtainium](https://github.com/ImranR98/Obtainium) : ajoute l'URL `https://github.com/natrasta2dev/reelsguard` (pour l'édition Famille, filtre les releases avec `famille-v`).
 2. **Play Protect** peut bloquer l'installation (comme pour toute app hors Play Store qui utilise l'accessibilité) : Play Store → profil → Play Protect → ⚙️ → désactive temporairement « Analyser les applis », installe, puis réactive-le. Sur Samsung, désactive aussi temporairement le *Blocage automatique*.
 3. Ouvre ReelsGuard et suis le **mode d'emploi intégré** :
    - **Paramètres restreints** (Android 13+) : Paramètres → Applications → ReelsGuard → ⋮ → *Autoriser les paramètres restreints* ;
@@ -86,7 +95,7 @@ Vérification : `apksigner verify --print-certs ReelsGuard-vX.Y.Z.apk`.
 ## Confidentialité
 
 ReelsGuard ne collecte **aucune** donnée : pas de compte, pas de publicité, pas de statistiques. Tout reste sur ton téléphone.
-La seule connexion réseau est une vérification des mises à jour auprès de l'API publique de GitHub.
+Les seules connexions réseau sont la vérification des mises à jour (API publique de GitHub) et le téléchargement, une fois par jour, des [règles de détection publiques](rules/rules.json). Aucune donnée n'est envoyée.
 Détails dans [PRIVACY.md](PRIVACY.md).
 
 Le service d'accessibilité sert uniquement à savoir quelle app est ouverte, détecter les vidéos courtes, masquer le bouton concerné et revenir en arrière. Aucune saisie (mots de passe, messages) n'est lue ni enregistrée.
@@ -102,26 +111,32 @@ Les nouveautés sont listées dans le [CHANGELOG](CHANGELOG.md).
 
 ## Signaler un problème
 
-Si une app n'est plus détectée : ouvre ReelsGuard, **appui long sur « REELSGUARD »** en haut → *Activer* le diagnostic, va sur l'écran concerné quelques secondes, reviens et appuie sur *Partager*. Joins ce texte à une [issue](https://github.com/natrasta2dev/reelsguard/issues/new/choose).
+Le plus simple : **« Signaler un problème »** en bas de l'accueil. Une issue GitHub s'ouvre, préremplie avec un rapport anonyme (version, téléphone, réglages activés, erreurs internes) que tu relis avant d'envoyer.
 
-⚠️ Le diagnostic contient la structure de l'écran, qui peut inclure des textes visibles (noms, légendes). Relis-le et retire ce qui est personnel avant de le publier.
+Si une app n'est plus détectée : **appui long sur « REELSGUARD »** en haut → *Activer* le diagnostic, va sur l'écran concerné quelques secondes, reviens, puis « Signaler un problème » (l'arbre de l'écran est ajouté). Le diagnostic ne contient que les identifiants et positions des éléments, pas les textes affichés.
+
+Les identifiants de détection peuvent être corrigés sans nouvelle version dans [`rules/rules.json`](rules/rules.json) (champ `version` à augmenter).
 
 ## Compiler soi-même
 
-Prérequis : Android Studio (ou JDK 17 + Android SDK 34 + Gradle 8.7).
+Prérequis : Android Studio (ou JDK 17 + Android SDK 35 + Gradle 8.11).
 
 ```bash
 git clone https://github.com/natrasta2dev/reelsguard.git
 cd reelsguard
+gradle test                                      # tests unitaires
 gradle assemblePersoDebug assembleFamilleDebug   # APK : app/build/outputs/apk/<édition>/debug/
+gradle assemblePersoRelease -Pfdroid             # build F-Droid : sans vérification de mise à jour
 ```
+
+Le build est reproductible (pas d'informations Git ni de profil ART dans l'APK). Les métadonnées F-Droid sont dans [`fastlane/`](fastlane) et [`fdroid/`](fdroid).
 
 La version debug s'installe à côté de la version officielle (identifiant `fr.codapps.reelsguard.debug`).
 
 ### Publier une version (mainteneurs)
 
-1. Mettre à jour `versionCode` et `versionName` dans `app/build.gradle.kts`, et ajouter la section correspondante dans `CHANGELOG.md`.
-2. Pousser sur `main` : le workflow *Release* détecte la nouvelle version, compile et signe l'APK, puis publie la release `vX.Y.Z` avec les notes du CHANGELOG.
+1. Mettre à jour `versionCode` et `versionName` de la variante concernée dans `app/build.gradle.kts`, et ajouter la section correspondante dans `CHANGELOG.md` ou `CHANGELOG-FAMILLE.md`.
+2. Pousser sur `main` : le workflow *Release* compile, teste et signe chaque édition dont la version est nouvelle, puis publie `vX.Y.Z` et/ou `famille-vX.Y.Z` avec les notes du changelog. Pour reconstruire une release existante, mettre `[republish]` dans le message du commit.
 3. La clé de signature n'est jamais dans le dépôt : elle vient des secrets `RG_KEYSTORE_B64`, `RG_KEYSTORE_PASSWORD` et `RG_KEY_ALIAS`.
 
 ## Contribuer

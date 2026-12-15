@@ -72,10 +72,18 @@ class ReelsGuardService : AccessibilityService() {
 
     private val screenHeight get() = resources.displayMetrics.heightPixels
 
-    private val screenOff = object : BroadcastReceiver() {
+    /** Écran éteint : compteurs écrits, surcouches retirées. Écran rallumé : vérification immédiate. */
+    private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            store.flush()
-            idle()
+            if (i.action == Intent.ACTION_SCREEN_OFF) {
+                store.flush()
+                idle()
+                overlays.hide(Overlays.INTENTION)
+                relevantForeground = false
+            } else {
+                handler.removeCallbacks(ticker)
+                handler.post(ticker)
+            }
         }
     }
 
@@ -95,8 +103,9 @@ class ReelsGuardService : AccessibilityService() {
         TrustedClock.onManualChange = { c -> if (Edition.isFamily) UsageStore(c).logEvent(UsageStore.EV_CLOCK) }
         if (Edition.isFamily) notifier.showParental()
         runCatching {
-            if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
-            else registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
+            val f = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) }
+            if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, f, RECEIVER_NOT_EXPORTED)
+            else registerReceiver(screenReceiver, f)
         }
         lastTick = SystemClock.elapsedRealtime()
         handler.post(ticker)
@@ -104,7 +113,7 @@ class ReelsGuardService : AccessibilityService() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        runCatching { unregisterReceiver(screenOff) }
+        runCatching { unregisterReceiver(screenReceiver) }
         if (::store.isInitialized) store.flush()
         if (::overlays.isInitialized) { idle(); overlays.hideAll() }
         super.onDestroy()
@@ -263,6 +272,7 @@ class ReelsGuardService : AccessibilityService() {
         } else {
             overlays.hideBreathe(resume = false)
             overlays.hide(Overlays.FRICTION)
+            overlays.hide(Overlays.INTENTION)
             endSessionIfNeeded(now)
         }
 
@@ -349,6 +359,7 @@ class ReelsGuardService : AccessibilityService() {
         cover.remove()
         overlays.hideBreathe(resume = false)
         overlays.hide(Overlays.FRICTION)
+        overlays.hide(Overlays.INTENTION)
         notifier.cancel()
     }
 

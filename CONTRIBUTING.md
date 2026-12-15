@@ -33,3 +33,22 @@ Le diagnostic intégré donne les identifiants et libellés visibles à l'écran
 ## Licence
 
 En contribuant, tu acceptes que ta contribution soit publiée sous licence [GPL-3.0](LICENSE).
+
+## Traductions
+
+L'interface est en français et en anglais. Chaque texte est écrit dans les deux langues à l'endroit où il est utilisé :
+
+```kotlin
+tr("Réglages", "Settings")
+tr("$n min restantes", "$n min left")
+```
+
+Le français s'affiche si le téléphone est en français, l'anglais sinon. Les deux textes déclarés dans `res/values*/strings.xml` (description du service et du widget) existent aussi dans les deux langues.
+
+## Règles de détection
+
+Quand une app change son interface, il suffit souvent d'ajouter un identifiant dans [`rules/rules.json`](rules/rules.json) (sans nouvelle version de l'app) et d'augmenter son champ `version`. Les règles à distance ne peuvent qu'ajouter des éléments ; les règles de base restent dans `AppRules.kt` et `WebRules.kt`.
+
+## Tests
+
+Les tests unitaires (`app/src/test`) couvrent la logique pure : plages horaires, couvre-feu, horloge de confiance, banque de temps, versions, sites bloqués, niveaux. Lance-les avec `gradle test` avant d'ouvrir une pull request ; la CI les exécute à chaque push.

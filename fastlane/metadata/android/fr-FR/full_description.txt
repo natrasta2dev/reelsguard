@@ -1,0 +1,19 @@
+<p><b>ReelsGuard</b> t'aide à reprendre le contrôle de ton temps face aux vidéos courtes : Reels d'Instagram, Shorts de YouTube, fil TikTok, Spotlight de Snapchat, vidéos de Facebook, X et Reddit, ainsi que Pinterest, Twitch et Threads. Les versions web sont aussi prises en charge dans les principaux navigateurs.</p>
+
+<p>Les applications ne sont pas modifiées : ReelsGuard utilise le service d'accessibilité d'Android pour compter le temps passé sur les vidéos courtes, masquer le bouton concerné une fois ta limite atteinte et te faire sortir du fil.</p>
+
+<ul>
+<li>Limite par jour (semaine et week-end), minuteur par app, quota de vidéos</li>
+<li>Jours actifs et plages horaires</li>
+<li>Écran « Respire » avant chaque ouverture, pause forcée, friction progressive</li>
+<li>Intention du jour, alternatives proposées au blocage</li>
+<li>Mode Focus (tuile des réglages rapides) et notifications mises en attente</li>
+<li>Mode strict, avec attente de 2 min ou code d'un ami garant</li>
+<li>Statistiques sur 30 jours, temps récupéré, badges, niveaux et défis</li>
+<li>Widget, export et import des réglages</li>
+<li>Changer l'heure du téléphone ne remet pas les compteurs à zéro</li>
+</ul>
+
+<p><b>Aucune donnée collectée</b> : pas de compte, pas de publicité, pas de statistiques d'usage. Tout reste sur le téléphone. La seule connexion est le téléchargement, une fois par jour, d'un fichier public de règles de détection.</p>
+
+<p>Logiciel libre (GPL-3.0), fait par Cod'Apps.</p>

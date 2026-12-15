@@ -110,7 +110,11 @@ object ParentLock {
         }
         for (f in listOf("name", "salt", "hash")) e.remove("p${n - 1}_$f")
         e.putInt("p_count", n - 1).apply()
-        if (sessionParent(c) >= n - 1) closeSession(c)
+        val sp = sessionParent(c)
+        when {
+            sp == index -> closeSession(c)
+            sp > index -> p.edit().putInt("session_parent", sp - 1).apply()
+        }
         return true
     }
 

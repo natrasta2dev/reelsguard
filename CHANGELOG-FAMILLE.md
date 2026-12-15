@@ -1,7 +1,25 @@
 # Changelog — ReelsGuard Famille
 
-Édition contrôle parental de ReelsGuard, développée sur la branche `ReelGuardFamille`.
+Édition contrôle parental de ReelsGuard, compilée depuis la branche `main` (variante `famille`).
 Les releases portent le tag `famille-vX.Y.Z`. Une hausse du numéro **majeur** rend la mise à jour obligatoire.
+
+## [1.1.0] - 2026-12-15
+
+Reprend toutes les nouveautés de ReelsGuard 1.2.0 (quota de vidéos, friction, Focus, statistiques, anti-triche sur l'heure, batterie, anglais…), et ajoute :
+
+### Ajouté
+- **Plusieurs parents** (jusqu'à 4), chacun avec son propre code ; le code de secours reste commun.
+- **Mode devoirs** : 30, 60 ou 90 min pendant lesquelles seules les apps essentielles et autorisées s'ouvrent.
+- **Résumé de la semaine** dans l'espace parent : temps, jours sous la limite, apps les plus utilisées, tentatives de contournement.
+- **Tâches récompensées** : le parent définit des tâches (« Ranger sa chambre = 15 min ») ; l'enfant les signale, un parent valide avec son code.
+- **Limites par catégorie** : jeux, réseaux sociaux, vidéo, musique, photo, actualités (temps partagé entre les apps de la catégorie).
+- **Sites bloqués** dans tous les navigateurs pris en charge, et **filtre des sites pour adultes** (activé par défaut).
+- **Report du temps non utilisé** de la semaine vers le week-end.
+- Journal : heure modifiée à la main, sites bloqués, tâches validées.
+
+### Modifié
+- Changer l'heure du téléphone ne permet plus de contourner le couvre-feu, le temps scolaire ou les limites.
+- Protections renforcées sur Xiaomi, Oppo/Realme/OnePlus, Huawei/Honor et Vivo (pages de sécurité et de batterie constructeur refermées sans le code parent, étape « démarrage automatique »).
 
 ## [1.0.1] - 2026-10-29
 

@@ -153,7 +153,6 @@ class MainActivity : Activity() {
         mainScreen = ui.screen(root)
         setupScreen = buildSetupScreen()
         showScreen(if (isServiceEnabled()) "main" else "setup")
-        if (Edition.isFamily || schedule.onboarded) askNotificationPermission()
     }
 
     private fun showScreen(which: String) {
@@ -188,6 +187,7 @@ class MainActivity : Activity() {
             startActivity(Intent(this, OnboardingActivity::class.java))
             return
         }
+        askNotificationPermission()
         handler.post(ticker)
         RemainingWidget.update(this)
         applyUpdateState()

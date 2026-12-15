@@ -1,0 +1,19 @@
+<p><b>ReelsGuard</b> helps you take back control of your time from short videos: Instagram Reels, YouTube Shorts, the TikTok feed, Snapchat Spotlight, Facebook, X and Reddit videos, plus Pinterest, Twitch and Threads. Web versions are covered too in the main browsers.</p>
+
+<p>The apps themselves are not modified: ReelsGuard uses Android's accessibility service to count the time spent on short videos, hide the matching button once your limit is reached and take you out of the feed.</p>
+
+<ul>
+<li>Daily limit (weekdays and weekend), per-app timer, video limit</li>
+<li>Active days and time ranges</li>
+<li>“Breathe” screen before each opening, forced breaks, gradual friction</li>
+<li>Daily intention, alternatives offered when blocked</li>
+<li>Focus mode (quick settings tile) and held notifications</li>
+<li>Strict mode, with a 2-minute wait or a guarantor friend's code</li>
+<li>30-day stats, time won back, badges, levels and challenges</li>
+<li>Widget, settings export and import</li>
+<li>Changing the phone's clock doesn't reset the counters</li>
+</ul>
+
+<p><b>No data collected</b>: no account, no ads, no usage analytics. Everything stays on the phone. The only connection is a daily download of a public detection rules file.</p>
+
+<p>Free software (GPL-3.0), made by Cod'Apps.</p>

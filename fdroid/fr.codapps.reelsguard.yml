@@ -1,0 +1,33 @@
+# Brouillon de recette F-Droid (à proposer sur https://gitlab.com/fdroid/fdroiddata).
+# Le build F-Droid utilise -Pfdroid : pas de vérification de mise à jour (F-Droid s'en charge).
+Categories:
+  - Wellbeing
+License: GPL-3.0-only
+AuthorName: Cod'Apps
+AuthorWebSite: https://codapps.fr
+WebSite: https://github.com/natrasta2dev/reelsguard
+SourceCode: https://github.com/natrasta2dev/reelsguard
+IssueTracker: https://github.com/natrasta2dev/reelsguard/issues
+Changelog: https://github.com/natrasta2dev/reelsguard/blob/HEAD/CHANGELOG.md
+
+AutoName: ReelsGuard
+
+RepoType: git
+Repo: https://github.com/natrasta2dev/reelsguard.git
+
+Builds:
+  - versionName: 1.2.0
+    versionCode: 5
+    commit: v1.2.0
+    subdir: app
+    gradle:
+      - perso
+    gradleprops:
+      - fdroid
+
+AllowedAPKSigningKeys: d14e0f35bab8a4d2b7adfd3ccf8c59734fd07baf0c0e1d2ca80a896c17a1bd6c
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9.]+$
+CurrentVersion: 1.2.0
+CurrentVersionCode: 5

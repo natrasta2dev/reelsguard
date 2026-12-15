@@ -3,6 +3,37 @@
 Toutes les évolutions notables de ReelsGuard sont listées ici.
 Le projet suit le [versionnage sémantique](https://semver.org/lang/fr/) : une hausse du numéro **majeur** rend la mise à jour obligatoire dans l'application.
 
+## [1.2.0] - 2026-12-15
+
+### Ajouté
+- **Quota de vidéos** : nombre maximal de vidéos courtes par jour, toutes apps confondues. Le compteur du jour s'affiche à l'accueil.
+- **Friction progressive** : après 10 min de visionnage continu, chaque nouvelle vidéo se fait attendre (2 s, puis un peu plus à chaque vidéo, 10 s au plus).
+- **Intention du jour** : à la première ouverture, « Combien de temps tu veux y passer ? ». La réponse devient la limite du jour si elle est plus basse.
+- **Alternatives au blocage** : l'écran de blocage propose jusqu'à 3 « bonnes apps » choisies, ou une idée d'activité.
+- **Temps récupéré** : par rapport à ton temps d'avant (demandé à l'accueil), avec ses équivalences (films, livres, km de marche).
+- **Mode Focus** : un bouton à l'accueil et une tuile dans les réglages rapides bloquent les vidéos courtes pendant 25 ou 50 min.
+- **Notifications en attente** (facultatif) : pendant un blocage, les notifications des apps surveillées sont reportées.
+- **Badges, niveaux et défis de la semaine**, avec une notification à chaque nouveau badge.
+- **Banque de temps** : une part du temps non utilisé en semaine s'ajoute au week-end (2 h au plus).
+- **Ressenti après scroll** (facultatif) : après plus de 3 min de vidéos, « Comment tu te sens ? », avec un bilan dans les statistiques.
+- **Ami garant** : en mode strict, le code d'un ami peut remplacer l'attente de 2 min.
+- **Statistiques** : 7 ou 30 jours, comparaison avec la semaine précédente, badges, défis, ressenti.
+- **Accueil en 3 écrans** au premier lancement : temps d'avant, objectif, apps.
+- **Export / import des réglages** (fichier JSON, sans les codes).
+- **Signaler un problème** : ouvre un ticket GitHub prérempli avec un rapport anonyme, à relire avant envoi.
+- **Application en anglais** quand le téléphone n'est pas en français.
+- Règles de détection à distance : quand une app change son interface, de nouveaux identifiants peuvent être ajoutés sans nouvelle version (fichier public `rules/rules.json`, vérifié une fois par jour).
+- Étape « démarrage automatique » dans le mode d'emploi pour Xiaomi, Oppo/Realme/OnePlus, Huawei/Honor et Vivo.
+
+### Modifié
+- **Anti-triche** : changer la date ou l'heure du téléphone ne remet plus les compteurs à zéro et ne raccourcit plus les attentes.
+- **Batterie** : le service réagit aux changements d'app au lieu de tout vérifier chaque seconde ; il ralentit hors des apps surveillées et quasiment s'arrête écran éteint. Les compteurs sont écrits toutes les 30 s au lieu de chaque seconde, et les parcours de l'écran sont limités.
+- Mode strict : plus de pages de réglages constructeurs protégées (Xiaomi, Oppo, OnePlus, Honor, Vivo, Transsion, installeurs).
+- Diagnostic anonymisé par défaut : identifiants et positions seulement, sans les textes affichés.
+- Tablettes : contenu centré et limité en largeur ; meilleure prise en charge de TalkBack et des grandes polices.
+- Android 15 (API 35), Gradle 8.11, Kotlin 2.0 ; tests automatiques ajoutés.
+- Build F-Droid possible (`-Pfdroid`) : sans vérification de mise à jour, compilation reproductible.
+
 ## [1.1.1] - 2026-10-29
 
 ### Modifié
