@@ -101,7 +101,12 @@ jobs:
           RG_KEY_ALIAS: ${{ secrets.RG_KEY_ALIAS }}
         run: |
           set -o pipefail
-          gradle test${{ matrix.cap }}ReleaseUnitTest assemble${{ matrix.cap }}Release --no-daemon 2>&1 | tee build.log
+          for i in 1 2 3; do
+            if gradle test${{ matrix.cap }}ReleaseUnitTest assemble${{ matrix.cap }}Release --no-daemon 2>&1 | tee build.log; then break; fi
+            # Dépôt Maven saturé (429) : on réessaie, sinon on échoue
+            grep -q "status code 429" build.log && [ "$i" -lt 3 ] && { echo "Maven saturé, nouvel essai dans 60 s"; sleep 60; continue; }
+            exit 1
+          done
           cp app/build/outputs/apk/${{ matrix.edition }}/release/app-${{ matrix.edition }}-release.apk "$APK"
           sha256sum "$APK" > "$APK.sha256"
 
