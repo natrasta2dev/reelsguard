@@ -43,10 +43,11 @@ class RemainingWidget : AppWidgetProvider() {
             val schedule = Schedule(ctx)
             val left = store.remainingMs
             return when {
-                !schedule.isActiveToday() -> "∞" to "pas de limite"
-                left <= 0 -> "0" to "à demain"
-                !schedule.isInWindow() -> "${left / 60_000}" to "hors plage"
-                else -> "${left / 60_000}" to "min restantes"
+                schedule.isFocusActive() -> "${schedule.focusLeftMs() / 60_000 + 1}" to tr("min de Focus", "min of Focus")
+                !schedule.isActiveToday() -> "∞" to tr("pas de limite", "no limit")
+                left <= 0 -> "0" to tr("à demain", "see you tomorrow")
+                !schedule.isInWindow() -> "${left / 60_000}" to tr("hors plage", "outside hours")
+                else -> "${left / 60_000}" to tr("min restantes", "min left")
             }
         }
     }

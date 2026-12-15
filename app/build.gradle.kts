@@ -5,12 +5,14 @@ plugins {
 
 android {
     namespace = "fr.codapps.reelsguard"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "fr.codapps.reelsguard"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 35
+        // Build F-Droid (-Pfdroid) : pas de vérification de mise à jour, F-Droid s'en charge.
+        buildConfigField("boolean", "UPDATE_CHECK", if (project.hasProperty("fdroid")) "false" else "true")
     }
 
     // Deux éditions à partir du même code :
@@ -21,8 +23,8 @@ android {
     productFlavors {
         create("perso") {
             dimension = "edition"
-            versionCode = 4
-            versionName = "1.1.1"
+            versionCode = 5
+            versionName = "1.2.0"
             resValue("string", "app_name", "ReelsGuard")
             buildConfigField("boolean", "FAMILLE", "false")
             buildConfigField("String", "RELEASE_TAG_PREFIX", "\"v\"")
@@ -30,8 +32,8 @@ android {
         create("famille") {
             dimension = "edition"
             applicationIdSuffix = ".famille"
-            versionCode = 2
-            versionName = "1.0.1"
+            versionCode = 3
+            versionName = "1.1.0"
             resValue("string", "app_name", "ReelsGuard Famille")
             buildConfigField("boolean", "FAMILLE", "true")
             buildConfigField("String", "RELEASE_TAG_PREFIX", "\"famille-v\"")
@@ -55,6 +57,7 @@ android {
     buildTypes {
         getByName("release") {
             isMinifyEnabled = false
+            vcsInfo { include = false }
             if (System.getenv("RG_KEYSTORE_PATH") != null) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -67,9 +70,32 @@ android {
 
     buildFeatures { buildConfig = true }
 
+    // Builds reproductibles (F-Droid) : pas d'informations Git ni de profil ART dans l'APK.
+    androidResources { generateLocaleConfig = false }
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
+    testOptions { unitTests.isReturnDefaultValues = true }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}
+
+// Reproductibilité : le profil ART de base varie d'une machine à l'autre.
+tasks.whenTaskAdded {
+    if (name.contains("ArtProfile")) enabled = false
 }

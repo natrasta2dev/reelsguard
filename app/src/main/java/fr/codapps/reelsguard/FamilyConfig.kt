@@ -6,13 +6,16 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Telephony
 import android.telecom.TelecomManager
-import java.time.LocalDate
 import java.time.LocalTime
 
 /**
  * Réglages de l'édition Famille, stockés uniquement sur l'appareil :
  *  - limite de temps pour n'importe quelle app (app entière) ;
  *  - couvre-feu et temps scolaire : pendant ces plages, seules les apps autorisées s'ouvrent ;
+ *  - limite par catégorie d'apps (jeux, réseaux sociaux, vidéo…) ;
+ *  - mode devoirs (seules les apps autorisées, pendant une durée choisie) ;
+ *  - sites bloqués et filtre des sites pour adultes ;
+ *  - tâches récompensées par du temps bonus ;
  *  - liste des apps toujours autorisées.
  */
 class FamilyConfig(private val context: Context) {
@@ -34,19 +37,90 @@ class FamilyConfig(private val context: Context) {
         prefs.edit().putString("apps", map.entries.joinToString(";") { "${it.key}=${it.value}" }).apply()
     }
 
-    /** Règle « app entière » pour un paquet limité par le parent, ou null. */
+    /**
+     * Règle « app entière » pour un paquet limité par le parent (limite propre à l'app,
+     * sinon limite de sa catégorie, partagée entre toutes les apps de la catégorie), ou null.
+     */
     fun ruleFor(pkg: String): AppRule? {
-        if (pkg !in appLimits()) return null
-        return AppRule(name = "app:$pkg", packages = setOf(pkg), tabIds = emptyList(), tabLabels = emptyList(),
-            viewerIds = emptyList(), wholeApp = true)
+        if (pkg in appLimits()) return wholeRule("app:$pkg", setOf(pkg))
+        val cat = categoryOf(pkg) ?: return null
+        if (cat !in categoryLimits() || pkg in allowedNow()) return null
+        return wholeRule("cat:$cat", setOf(pkg))
     }
 
+    private fun wholeRule(name: String, pkgs: Set<String>) = AppRule(name = name, packages = pkgs, tabIds = emptyList(),
+        tabLabels = emptyList(), viewerIds = emptyList(), wholeApp = true)
+
     fun limitFor(pkg: String): Int = appLimits()[pkg] ?: -1
+
+    /** Limite (minutes) de la règle renvoyée par [ruleFor]. */
+    fun limitForRule(rule: AppRule): Int = when {
+        rule.name.startsWith("app:") -> limitFor(rule.name.removePrefix("app:"))
+        rule.name.startsWith("cat:") -> categoryLimits()[rule.name.removePrefix("cat:").toIntOrNull()] ?: -1
+        else -> -1
+    }
+
+    // ---------- catégories ----------
+
+    /** Catégorie → minutes par jour (0 = bloquée). */
+    fun categoryLimits(): Map<Int, Int> = prefs.getString("cats", "")!!.split(';').mapNotNull {
+        val (c, m) = it.split('=').takeIf { x -> x.size == 2 } ?: return@mapNotNull null
+        val ci = c.toIntOrNull() ?: return@mapNotNull null
+        m.toIntOrNull()?.let { v -> ci to v }
+    }.toMap()
+
+    fun setCategoryLimit(cat: Int, minutes: Int) {
+        val map = categoryLimits().toMutableMap()
+        if (minutes < 0) map.remove(cat) else map[cat] = minutes.coerceAtMost(24 * 60)
+        prefs.edit().putString("cats", map.entries.joinToString(";") { "${it.key}=${it.value}" }).apply()
+    }
+
+    private val catCache = HashMap<String, Int?>()
+
+    fun categoryOf(pkg: String): Int? = catCache.getOrPut(pkg) {
+        runCatching { context.packageManager.getApplicationInfo(pkg, 0).category }.getOrNull()
+            ?.takeIf { it != android.content.pm.ApplicationInfo.CATEGORY_UNDEFINED }
+    }
+
+    // ---------- mode devoirs ----------
+
+    /** Fin du mode devoirs (heure de confiance), ou 0. */
+    var homeworkUntil: Long
+        get() = prefs.getLong("homework_until", 0L)
+        set(v) = prefs.edit().putLong("homework_until", v).apply()
+
+    fun homeworkLeftMs() = (homeworkUntil - TrustedClock.nowMs(context)).coerceAtLeast(0L)
+
+    fun startHomework(minutes: Int) { homeworkUntil = TrustedClock.nowMs(context) + minutes * 60_000L }
+
+    // ---------- sites ----------
+
+    /** Domaines bloqués par le parent (ex. « jeux.com »), dans tous les navigateurs. */
+    var blockedSites: List<String>
+        get() = prefs.getString("sites", "")!!.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        set(v) = prefs.edit().putString("sites", v.map { WebRules.hostOf(it) }.filter { '.' in it }.distinct().joinToString(",")).apply()
+
+    var adultFilter: Boolean
+        get() = prefs.getBoolean("adult_filter", true)
+        set(v) = prefs.edit().putBoolean("adult_filter", v).apply()
+
+    // ---------- tâches récompensées ----------
+
+    data class Task(val name: String, val minutes: Int)
+
+    var tasks: List<Task>
+        get() = prefs.getString("tasks", "")!!.split(';').mapNotNull {
+            val i = it.lastIndexOf('=')
+            if (i <= 0) null else it.substring(i + 1).toIntOrNull()?.let { m -> Task(it.substring(0, i), m) }
+        }
+        set(v) = prefs.edit().putString("tasks", v.take(10).joinToString(";") {
+            "${it.name.replace(";", ",").replace("=", "-").take(40)}=${it.minutes.coerceIn(1, 240)}"
+        }).apply()
 
     // ---------- plages de restriction ----------
 
     data class Period(val enabled: Boolean, val start: Int, val end: Int, val days: Set<Int>) {
-        fun isActive(now: LocalTime = LocalTime.now(), today: Int = LocalDate.now().dayOfWeek.value): Boolean {
+        fun isActive(now: LocalTime, today: Int): Boolean {
             if (!enabled || start == end) return false
             val m = now.hour * 60 + now.minute
             return if (start < end) m in start until end && today in days
@@ -78,11 +152,16 @@ class FamilyConfig(private val context: Context) {
         get() = readPeriod("school", Period(false, 8 * 60 + 30, 16 * 60 + 30, (1..5).toSet()))
         set(v) = writePeriod("school", v)
 
-    /** Nom de la plage active (« Couvre-feu », « Temps scolaire ») ou null. */
-    fun activeRestriction(): String? = when {
-        curfew.isActive() -> "Couvre-feu"
-        school.isActive() -> "Temps scolaire"
-        else -> null
+    /** Nom de la plage active (« Mode devoirs », « Couvre-feu », « Temps scolaire ») ou null. */
+    fun activeRestriction(): String? {
+        val t = TrustedClock.time(context)
+        val day = TrustedClock.today(context).dayOfWeek.value
+        return when {
+            homeworkLeftMs() > 0 -> tr("Mode devoirs", "Homework mode")
+            curfew.isActive(t, day) -> tr("Couvre-feu", "Curfew")
+            school.isActive(t, day) -> tr("Temps scolaire", "School time")
+            else -> null
+        }
     }
 
     // ---------- apps toujours autorisées ----------
@@ -130,6 +209,16 @@ class FamilyConfig(private val context: Context) {
                 .filter { it.first != c.packageName }
                 .sortedBy { it.second.lowercase() }
         }
+
+        /** Noms des catégories d'apps proposées au parent. */
+        fun categories(): List<Pair<Int, String>> = listOf(
+            android.content.pm.ApplicationInfo.CATEGORY_GAME to tr("Jeux", "Games"),
+            android.content.pm.ApplicationInfo.CATEGORY_SOCIAL to tr("Réseaux sociaux", "Social"),
+            android.content.pm.ApplicationInfo.CATEGORY_VIDEO to tr("Vidéo", "Video"),
+            android.content.pm.ApplicationInfo.CATEGORY_AUDIO to tr("Musique et audio", "Music and audio"),
+            android.content.pm.ApplicationInfo.CATEGORY_IMAGE to tr("Photo", "Photo"),
+            android.content.pm.ApplicationInfo.CATEGORY_NEWS to tr("Actualités", "News"),
+        )
 
         /** Tous les navigateurs installés (pour bloquer la navigation privée, quel que soit le navigateur). */
         fun browserPackages(c: Context): Set<String> {

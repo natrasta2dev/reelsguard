@@ -11,7 +11,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 object WebRules {
 
     /** Navigateurs pris en charge → identifiants possibles de leur barre d'adresse. */
-    val BROWSERS: Map<String, List<String>> = mapOf(
+    val BUILTIN_BROWSERS: Map<String, List<String>> = mapOf(
         "com.android.chrome" to listOf("url_bar"),
         "com.chrome.beta" to listOf("url_bar"),
         "com.brave.browser" to listOf("url_bar"),
@@ -26,7 +26,47 @@ object WebRules {
         "com.kiwibrowser.browser" to listOf("url_bar"),
     )
 
+    /** Navigateurs intégrés + ceux ajoutés par les règles à distance. */
+    val BROWSERS: Map<String, List<String>> get() = RemoteRules.browsers?.let { extra ->
+        (BUILTIN_BROWSERS.keys + extra.keys).associateWith { (BUILTIN_BROWSERS[it].orEmpty() + extra[it].orEmpty()).distinct() }
+    } ?: BUILTIN_BROWSERS
+
     fun isBrowser(pkg: String) = pkg in BROWSERS
+
+    /** Hôte d'une adresse (« m.youtube.com/shorts » → « youtube.com »). */
+    fun hostOf(rawUrl: String): String = rawUrl.lowercase().trim()
+        .removePrefix("https://").removePrefix("http://")
+        .removePrefix("www.").removePrefix("m.").removePrefix("mobile.")
+        .substringBefore('/').substringBefore('?').substringBefore(':')
+
+    /** Vrai si [host] est [domain] ou l'un de ses sous-domaines. */
+    fun hostMatches(host: String, domain: String): Boolean {
+        val d = domain.lowercase().trim().removePrefix("www.").removePrefix("*.")
+        return d.isNotEmpty() && (host == d || host.endsWith(".$d"))
+    }
+
+    /** Édition Famille : site bloqué par le parent ou site pour adultes (liste intégrée + règles à distance). */
+    fun isBlockedSite(rawUrl: String, parentList: Collection<String>, adultFilter: Boolean): Boolean {
+        val host = hostOf(rawUrl)
+        if (host.isEmpty() || '.' !in host) return false
+        if (parentList.any { hostMatches(host, it) }) return true
+        if (!adultFilter) return false
+        if ((ADULT_DOMAINS + RemoteRules.adultDomains).any { hostMatches(host, it) }) return true
+        val label = host.substringBeforeLast('.')
+        return ADULT_KEYWORDS.any { it in label }
+    }
+
+    /** Principaux sites pour adultes ; les mots-clés couvrent le reste. Complétée à distance. */
+    val ADULT_DOMAINS = listOf(
+        "pornhub.com", "xvideos.com", "xnxx.com", "xhamster.com", "youporn.com", "redtube.com", "tube8.com",
+        "spankbang.com", "eporner.com", "txxx.com", "hqporner.com", "beeg.com", "porntrex.com", "tnaflix.com",
+        "youjizz.com", "motherless.com", "onlyfans.com", "fansly.com", "chaturbate.com", "stripchat.com",
+        "bongacams.com", "livejasmin.com", "cam4.com", "camsoda.com", "myfreecams.com", "brazzers.com",
+        "rule34.xxx", "e-hentai.org", "nhentai.net", "hanime.tv", "jacquieetmichel.net", "jacquieetmicheltv.net",
+        "dorcelclub.com", "porn.com", "sex.com", "xxx.com", "literotica.com", "f95zone.to",
+    )
+
+    private val ADULT_KEYWORDS = listOf("porn", "xxx", "xvideo", "xnxx", "hentai", "camgirl", "nsfw", "sexcam", "redtube")
 
     /** Adresse affichée dans la barre du navigateur, ou null si elle n'est pas visible. */
     fun readUrl(root: AccessibilityNodeInfo, pkg: String): String? {
@@ -42,7 +82,7 @@ object WebRules {
     data class Match(val rule: AppRule, val watching: Boolean)
 
     fun match(rawUrl: String): Match? {
-        val url = rawUrl.lowercase()
+        val url = rawUrl.lowercase().trim()
             .removePrefix("https://").removePrefix("http://")
             .removePrefix("www.").removePrefix("m.").removePrefix("mobile.")
         val host = url.substringBefore('/').substringBefore('?')
@@ -50,7 +90,7 @@ object WebRules {
 
         fun h(vararg domains: String) = domains.any { host == it || host.endsWith(".$it") }
 
-        return when {
+        val m = when {
             h("instagram.com") -> Match(AppRules.INSTAGRAM,
                 path.startsWith("/reels") || path.startsWith("/reel/"))
             h("youtube.com") -> Match(AppRules.YOUTUBE, path.startsWith("/shorts"))
@@ -68,5 +108,6 @@ object WebRules {
             h("threads.net", "threads.com") -> Match(AppRules.THREADS, true)
             else -> null
         }
+        return m?.let { Match(AppRules.eff(it.rule), it.watching) }
     }
 }

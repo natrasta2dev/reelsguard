@@ -28,7 +28,13 @@ object Legal {
 
     data class Section(val title: String, val body: String)
 
-    fun sections(): List<Section> {
+    /** Les mentions légales font foi en français ; une note l'indique aux lecteurs anglophones. */
+    fun sections(): List<Section> = (if (I18n.isFrench) emptyList() else listOf(Section("Note",
+        "This legal notice is written in French, the language in which it is legally binding. In short: ReelsGuard is " +
+            "free software (GPL-3.0), collects no personal data, keeps everything on your device, and only contacts GitHub " +
+            "to check for updates and download public detection rules."))) + sectionsFr()
+
+    private fun sectionsFr(): List<Section> {
         val editor = buildList {
             add("$PUBLISHER — $WEBSITE")
             LEGAL_NAME?.let { add(it) }
@@ -82,15 +88,26 @@ object Legal {
                 "Données personnelles",
                 "ReelsGuard ne collecte, ne vend et ne transmet aucune donnée personnelle à l'éditeur ni à des tiers. " +
                     "Il n'y a ni compte, ni publicité, ni outil de mesure d'audience.\n\n" +
-                    "• Stocké uniquement sur l'appareil : vos réglages et le temps passé par jour et par application " +
-                    "(30 derniers jours).\n" +
+                    "• Stocké uniquement sur l'appareil : vos réglages, le temps passé et le nombre de vidéos par jour et " +
+                    "par application, vos intentions et ressentis notés, vos badges (30 derniers jours pour l'historique).\n" +
                     "• Captures d'écran : pour donner au cache la couleur de la barre de navigation, quelques pixels " +
                     "sont lus en mémoire puis l'image est immédiatement détruite. Rien n'est enregistré ni envoyé.\n" +
                     "• Diagnostic (désactivé par défaut) : il enregistre sur l'appareil la structure de l'écran " +
-                    "de l'application surveillée, qui peut contenir des textes visibles. Il n'est partagé que si vous " +
-                    "le décidez, avec l'application de votre choix.\n" +
+                    "de l'application surveillée (identifiants et positions, sans les textes affichés). Il n'est partagé " +
+                    "que si vous le décidez, avec l'application de votre choix.\n" +
                     "• Mises à jour : au plus toutes les 6 heures, l'application interroge l'API publique de GitHub. " +
-                    "GitHub reçoit alors votre adresse IP et la version de ReelsGuard ($GITHUB_PRIVACY_URL).\n" +
+                    "GitHub reçoit alors votre adresse IP et la version de ReelsGuard ($GITHUB_PRIVACY_URL). " +
+                    "Désactivé dans la version F-Droid.\n" +
+                    "• Règles de détection : au plus une fois par jour, le fichier public rules/rules.json est " +
+                    "téléchargé depuis GitHub (raw.githubusercontent.com) pour suivre les changements d'interface des " +
+                    "applications. C'est un simple téléchargement : aucune donnée n'est envoyée en dehors de votre adresse IP.\n" +
+                    "• Notifications en attente (désactivé par défaut) : si vous l'activez et accordez l'accès aux " +
+                    "notifications, seul le nom de l'application qui envoie une notification est utilisé, pour la reporter " +
+                    "pendant un blocage. Le contenu des notifications n'est ni lu ni enregistré.\n" +
+                    "• Signaler un problème : ouvre une page GitHub préremplie avec un rapport anonyme (version, modèle " +
+                    "de téléphone, réglages activés, erreurs internes), que vous relisez avant de l'envoyer ou non.\n" +
+                    "• Heure : pour empêcher de contourner les limites en changeant l'heure, l'écart avec l'horloge " +
+                    "interne du téléphone est mémorisé sur l'appareil.\n" +
                     "• Notifications : affichées localement, sans serveur.\n\n" +
                     "Vous pouvez effacer toutes les données à tout moment : Paramètres Android → Applications → " +
                     "ReelsGuard → Stockage → Effacer les données, ou en désinstallant l'application. " +

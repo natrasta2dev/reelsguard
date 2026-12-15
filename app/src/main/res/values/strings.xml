@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="service_description">Compte ton temps passé sur les vidéos courtes et les réseaux choisis (Instagram, YouTube, TikTok, Facebook, Snapchat, X, Reddit, Pinterest, Twitch, Threads) dans les apps et leurs versions web, et les cache une fois ta limite atteinte.</string>
-    <string name="widget_description">Temps restant du jour</string>
+    <string name="service_description">Counts the time you spend on short videos and the social apps you choose (Instagram, YouTube, TikTok, Facebook, Snapchat, X, Reddit, Pinterest, Twitch, Threads), in the apps and their web versions, and hides them once your limit is reached.</string>
+    <string name="widget_description">Time left today</string>
 </resources>

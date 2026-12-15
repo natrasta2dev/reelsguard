@@ -62,7 +62,17 @@ class Ui(private val a: Activity) {
     fun screen(content: View) = ScrollView(a).apply {
         isFillViewport = true
         setBackgroundColor(c.bg)
-        addView(content, -1, -1)
+        addView(limitWidth(content), -1, -1)
+    }
+
+    /** Tablettes et grands écrans : contenu centré, 600 dp de large au plus. */
+    fun limitWidth(content: View): View {
+        val max = dp(600)
+        val screenW = a.resources.displayMetrics.widthPixels
+        if (screenW <= max + dp(48)) return content
+        return android.widget.FrameLayout(a).apply {
+            addView(content, android.widget.FrameLayout.LayoutParams(max, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        }
     }
 
     fun text(s: String, size: Float, color: Int, face: Typeface) = TextView(a).apply {
@@ -84,6 +94,7 @@ class Ui(private val a: Activity) {
                 if (filled != null) setColor(filled) else setStroke(dp(1), c.line)
             }
             setPadding(dp(28), dp(14), dp(28), dp(14))
+            minHeight = dp(48)
             setOnClickListener { onClick() }
         }
 
@@ -93,7 +104,7 @@ class Ui(private val a: Activity) {
             background = GradientDrawable().apply {
                 if (round) shape = GradientDrawable.OVAL else cornerRadius = dp(20).toFloat()
             }
-            if (!round) setPadding(dp(16), dp(10), dp(16), dp(10))
+            if (!round) setPadding(dp(16), dp(12), dp(16), dp(12))
             setOnClickListener { onClick() }
         }
 
@@ -103,6 +114,7 @@ class Ui(private val a: Activity) {
             else { setColor(Color.TRANSPARENT); setStroke(dp(1), c.line) }
         }
         chip.setTextColor(if (on) c.bg else c.muted)
+        chip.isSelected = on // annoncé par TalkBack (« sélectionné »)
     }
 
     fun row() = LinearLayout(a).apply {
@@ -160,7 +172,7 @@ class Ui(private val a: Activity) {
         })
         col.addView(made)
         val links = row()
-        links.addView(text("Mentions légales", 11f, c.muted, regular).apply {
+        links.addView(text(tr("Mentions légales", "Legal notice"), 11f, c.muted, regular).apply {
             paintFlags = paintFlags or Paint.UNDERLINE_TEXT_FLAG
             setPadding(dp(8), dp(4), dp(8), dp(8))
             setOnClickListener { a.startActivity(android.content.Intent(a, LegalActivity::class.java)) }
@@ -205,10 +217,14 @@ class ProgressLine(ctx: Context, private val c: Palette) : View(ctx) {
     }
 }
 
-/** Histogramme des 7 derniers jours, avec la limite en pointillés. */
+/** Histogramme des derniers jours (7 ou 30), avec la limite en pointillés. */
 class HistoryChart(ctx: Context, private val c: Palette) : View(ctx) {
     var days: List<UsageStore.Day> = emptyList()
-        set(v) { field = v; invalidate() }
+        set(v) {
+            field = v
+            contentDescription = v.joinToString(", ") { "${it.date.dayOfMonth} : ${it.usedMs / 60_000} min" }
+            invalidate()
+        }
 
     private val d = ctx.resources.displayMetrics.density
     private val bar = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -224,7 +240,6 @@ class HistoryChart(ctx: Context, private val c: Palette) : View(ctx) {
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
     }
     private val r = RectF()
-    private val letters = arrayOf("L", "M", "M", "J", "V", "S", "D")
 
     override fun onDraw(canvas: Canvas) {
         if (days.isEmpty()) return
@@ -232,7 +247,7 @@ class HistoryChart(ctx: Context, private val c: Palette) : View(ctx) {
         val chartH = height - labelH
         val maxMin = maxOf(days.maxOf { it.usedMs / 60_000f }, days.maxOf { it.limitMin.toFloat() }, 1f)
         val slot = width / days.size.toFloat()
-        val barW = minOf(slot * 0.42f, 18 * d)
+        val barW = minOf(slot * if (days.size > 10) 0.6f else 0.42f, 18 * d)
 
         days.forEachIndexed { i, day ->
             val cx = slot * i + slot / 2
@@ -259,7 +274,8 @@ class HistoryChart(ctx: Context, private val c: Palette) : View(ctx) {
             canvas.drawLine(cx - slot * 0.4f, ly, cx + slot * 0.4f, ly, limitPaint)
 
             label.color = if (isToday) c.fg else c.muted
-            canvas.drawText(letters[day.date.dayOfWeek.value - 1], cx, height - 4 * d, label)
+            if (days.size <= 10) canvas.drawText(I18n.dayLetters[day.date.dayOfWeek.value - 1], cx, height - 4 * d, label)
+            else if ((days.lastIndex - i) % 7 == 0) canvas.drawText("${day.date.dayOfMonth}", cx, height - 4 * d, label)
         }
     }
 }

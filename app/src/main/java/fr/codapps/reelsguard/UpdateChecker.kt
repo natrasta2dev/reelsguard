@@ -48,13 +48,16 @@ object UpdateChecker {
         return Release(v, p.getString("page", REPO_URL)!!, p.getString("apk", null), p.getString("notes", "")!!)
     }
 
-    fun kind(ctx: Context): Kind = cached(ctx)?.let { compare(it.version) } ?: Kind.NONE
+    fun kind(ctx: Context): Kind = if (!BuildConfig.UPDATE_CHECK) Kind.NONE else cached(ctx)?.let { compare(it.version) } ?: Kind.NONE
 
     /** Vrai si une mise à jour majeure (obligatoire) est disponible. */
     fun isUpdateRequired(ctx: Context) = kind(ctx) == Kind.MAJOR
 
-    fun compare(latest: String): Kind {
-        val cur = parse(currentVersion()) ?: return Kind.NONE
+    fun compare(latest: String): Kind = compareVersions(currentVersion(), latest)
+
+    /** Comparaison pure (testée) : MAJOR si le premier numéro augmente, MINOR sinon, NONE si pas plus récent. */
+    fun compareVersions(current: String, latest: String): Kind {
+        val cur = parse(current) ?: return Kind.NONE
         val new = parse(latest) ?: return Kind.NONE
         for (i in 0..2) {
             if (new[i] > cur[i]) return if (i == 0) Kind.MAJOR else Kind.MINOR
@@ -76,6 +79,11 @@ object UpdateChecker {
      */
     fun check(ctx: Context, force: Boolean = false, onDone: (() -> Unit)? = null) {
         val app = ctx.applicationContext
+        // Version F-Droid : F-Droid se charge des mises à jour, aucune requête n'est faite.
+        if (!BuildConfig.UPDATE_CHECK) {
+            if (onDone != null) android.os.Handler(android.os.Looper.getMainLooper()).post(onDone)
+            return
+        }
         val p = prefs(app)
         if (!force && System.currentTimeMillis() - p.getLong("checked_at", 0L) < MIN_INTERVAL_MS) return
         p.edit().putLong("checked_at", System.currentTimeMillis()).apply()
@@ -147,13 +155,15 @@ object UpdateChecker {
     private fun notify(ctx: Context, r: Release, kind: Kind) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Mises à jour", NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(CHANNEL, tr("Mises à jour", "Updates"), NotificationManager.IMPORTANCE_DEFAULT)
         )
         val tap = PendingIntent.getActivity(
             ctx, 1, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
-        val title = if (kind == Kind.MAJOR) "Mise à jour obligatoire : v${r.version}" else "Mise à jour disponible : v${r.version}"
-        val text = if (kind == Kind.MAJOR) "Installe-la pour continuer à utiliser ReelsGuard." else "Touche pour voir les nouveautés."
+        val title = if (kind == Kind.MAJOR) tr("Mise à jour obligatoire : v${r.version}", "Update required: v${r.version}")
+            else tr("Mise à jour disponible : v${r.version}", "Update available: v${r.version}")
+        val text = if (kind == Kind.MAJOR) tr("Installe-la pour continuer à utiliser ReelsGuard.", "Install it to keep using ReelsGuard.")
+            else tr("Touche pour voir les nouveautés.", "Tap to see what's new.")
         val n = Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_fg)
             .setContentTitle(title)

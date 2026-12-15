@@ -155,7 +155,16 @@ object AppRules {
         tabIds = emptyList(), tabLabels = emptyList(), viewerIds = emptyList(), wholeApp = true,
     )
 
+    /** Règles intégrées à l'app. */
     val ALL = listOf(INSTAGRAM, YOUTUBE, TIKTOK, FACEBOOK, SNAPCHAT, X, REDDIT, PINTEREST, TWITCH, THREADS)
 
-    fun forPackage(pkg: String): AppRule? = ALL.firstOrNull { pkg in it.packages }
+    /** Règles intégrées, complétées par les règles de détection à distance ([RemoteRules]). */
+    val effective: List<AppRule> get() = RemoteRules.merged ?: ALL
+
+    /** Version à jour (complétée à distance) d'une règle intégrée. */
+    fun eff(rule: AppRule): AppRule = effective.firstOrNull { it.name == rule.name } ?: rule
+
+    fun byName(name: String): AppRule? = effective.firstOrNull { it.name == name }
+
+    fun forPackage(pkg: String): AppRule? = effective.firstOrNull { pkg in it.packages }
 }

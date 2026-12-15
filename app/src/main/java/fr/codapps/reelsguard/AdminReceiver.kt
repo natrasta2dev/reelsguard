@@ -13,7 +13,8 @@ import android.content.Intent
 class AdminReceiver : DeviceAdminReceiver() {
 
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence =
-        "Désactiver cette protection permet de désinstaller ReelsGuard Famille. Le code parent est nécessaire."
+        tr("Désactiver cette protection permet de désinstaller ReelsGuard Famille. Le code parent est nécessaire.",
+            "Turning this protection off allows uninstalling ReelsGuard Famille. The parent code is required.")
 
     companion object {
         fun component(c: Context) = ComponentName(c, AdminReceiver::class.java)

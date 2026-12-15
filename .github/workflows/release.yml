@@ -1,50 +1,76 @@
-# Branche ReelGuardFamille : publie l'APK signé de l'édition Famille.
+# Publie les APK signés des deux éditions depuis main.
 #
-# À chaque push sur la branche qui touche l'app ou ce workflow, la release « famille-vX.Y.Z »
-# (versionName de la variante famille dans app/build.gradle.kts) est créée, ou reconstruite si elle
-# existe déjà sur un autre commit. Elle n'est jamais marquée « dernière release », pour ne pas
-# remplacer l'édition perso publiée depuis main.
+# Pour chaque édition, la version vient de versionName dans app/build.gradle.kts :
+#  - perso   → tag vX.Y.Z,        notes tirées de CHANGELOG.md, marquée « dernière release » ;
+#  - famille → tag famille-vX.Y.Z, notes tirées de CHANGELOG-FAMILLE.md.
+# Si le tag existe déjà, rien n'est publié, sauf si le message du commit contient [republish]
+# (la release est alors reconstruite sur ce commit).
 #
 # Secrets requis : RG_KEYSTORE_B64, RG_KEYSTORE_PASSWORD, RG_KEY_ALIAS (facultatif).
-name: Release Famille
+name: Release
 
 on:
   push:
-    branches: [ReelGuardFamille]
+    branches: [main]
     paths:
       - app/**
+      - CHANGELOG.md
       - CHANGELOG-FAMILLE.md
       - .github/workflows/release.yml
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-famille
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: perso
+            cap: Perso
+            prefix: v
+            changelog: CHANGELOG.md
+            label: ReelsGuard
+            apkname: ReelsGuard
+            latest: "true"
+          - edition: famille
+            cap: Famille
+            prefix: famille-v
+            changelog: CHANGELOG-FAMILLE.md
+            label: ReelsGuard Famille
+            apkname: ReelsGuard-Famille
+            latest: "false"
     steps:
       - uses: actions/checkout@v5
 
       - name: Version et tag
         id: v
         shell: bash
+        env:
+          MSG: ${{ github.event.head_commit.message }}
         run: |
-          VERSION=$(awk '/create\("famille"\)/{f=1} f && /versionName/{match($0,/"[^"]+"/); print substr($0,RSTART+1,RLENGTH-2); exit}' app/build.gradle.kts)
-          [ -n "$VERSION" ] || { echo "::error::versionName de la variante famille introuvable"; exit 1; }
-          TAG="famille-v$VERSION"
+          VERSION=$(awk -v f="create(\"${{ matrix.edition }}\")" 'index($0,f){on=1} on && /versionName/{match($0,/"[^"]+"/); print substr($0,RSTART+1,RLENGTH-2); exit}' app/build.gradle.kts)
+          [ -n "$VERSION" ] || { echo "::error::versionName introuvable pour ${{ matrix.edition }}"; exit 1; }
+          TAG="${{ matrix.prefix }}$VERSION"
           REMOTE=$(git ls-remote --tags origin "refs/tags/$TAG" | cut -f1)
-          if [ "$REMOTE" = "$GITHUB_SHA" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          elif [ -n "$REMOTE" ]; then
-            echo "replace=true" >> "$GITHUB_OUTPUT"
+          if [ -n "$REMOTE" ]; then
+            if [ "$REMOTE" != "$GITHUB_SHA" ] && [[ "$MSG" == *"[republish]"* ]]; then
+              echo "replace=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+            fi
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
-          echo "Famille $VERSION · tag $TAG"
+          echo "APK=${{ matrix.apkname }}-v$VERSION.apk" >> "$GITHUB_ENV"
+          echo "${{ matrix.edition }} $VERSION · tag $TAG"
 
       - name: Récupérer la clé de signature
         if: steps.v.outputs.skip != 'true'
@@ -65,9 +91,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         if: steps.v.outputs.skip != 'true'
         with:
-          gradle-version: "8.7"
+          gradle-version: "8.11.1"
 
-      - name: Compiler (Famille, release signée)
+      - name: Tester et compiler (release signée)
         if: steps.v.outputs.skip != 'true'
         shell: bash
         env:
@@ -75,18 +101,16 @@ jobs:
           RG_KEY_ALIAS: ${{ secrets.RG_KEY_ALIAS }}
         run: |
           set -o pipefail
-          gradle assembleFamilleRelease --no-daemon 2>&1 | tee build.log
-          APK="ReelsGuard-Famille-v$VERSION.apk"
-          cp app/build/outputs/apk/famille/release/app-famille-release.apk "$APK"
+          gradle test${{ matrix.cap }}ReleaseUnitTest assemble${{ matrix.cap }}Release --no-daemon 2>&1 | tee build.log
+          cp app/build/outputs/apk/${{ matrix.edition }}/release/app-${{ matrix.edition }}-release.apk "$APK"
           sha256sum "$APK" > "$APK.sha256"
-          echo "APK=$APK" >> "$GITHUB_ENV"
 
       - name: Remonter les erreurs
         if: failure()
         shell: bash
         run: |
           [ -f build.log ] || exit 0
-          grep -E "^e: |error:|ERROR:|AAPT" build.log | head -40 | while IFS= read -r line; do
+          grep -E "^e: |error:|ERROR:|AAPT|FAILED" build.log | head -40 | while IFS= read -r line; do
             echo "::error::${line}"
           done
 
@@ -98,11 +122,11 @@ jobs:
             $0 ~ "^## \\[" v "\\]" { on=1; next }
             on && /^## \[/ { exit }
             on { print }
-          ' CHANGELOG-FAMILLE.md > notes.md
+          ' "${{ matrix.changelog }}" > notes.md
           {
             echo
             echo "---"
-            echo "**ReelsGuard Famille** — édition contrôle parental. Télécharge \`$APK\` sur le téléphone de l'enfant."
+            echo "**${{ matrix.label }}** — télécharge \`$APK\` puis ouvre-le sur ton téléphone."
             echo
             echo "SHA-256 : \`$(cut -d' ' -f1 "$APK.sha256")\`"
           } >> notes.md
@@ -117,10 +141,10 @@ jobs:
         with:
           tag_name: ${{ env.TAG }}
           target_commitish: ${{ github.sha }}
-          name: ReelsGuard Famille v${{ env.VERSION }}
+          name: ${{ matrix.label }} v${{ env.VERSION }}
           body_path: notes.md
           files: |
             ${{ env.APK }}
             ${{ env.APK }}.sha256
-          make_latest: false
+          make_latest: ${{ matrix.latest }}
           overwrite_files: true

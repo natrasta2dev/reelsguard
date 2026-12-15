@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "comment": "Règles de détection complémentaires, téléchargées par l'app au plus une fois par jour. Elles ne peuvent qu'ajouter des identifiants, jamais en retirer. Augmenter « version » à chaque modification.",
+  "apps": {
+    "Reels": {
+      "viewerIds": [],
+      "tabLabels": []
+    },
+    "Shorts": {
+      "markerIdParts": [],
+      "viewerIds": []
+    },
+    "TikTok": {
+      "packages": [],
+      "viewerTexts": []
+    }
+  },
+  "browsers": {
+    "com.sec.android.app.sbrowser.beta": ["location_bar_edit_text"],
+    "com.brave.browser_beta": ["url_bar"],
+    "com.microsoft.emmx.beta": ["url_bar"]
+  },
+  "privateKeys": [],
+  "adultDomains": []
+}

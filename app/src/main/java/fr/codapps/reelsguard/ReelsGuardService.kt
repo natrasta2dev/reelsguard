@@ -1,41 +1,33 @@
 package fr.codapps.reelsguard
 
 import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.res.Configuration
-import android.graphics.Bitmap
-import android.graphics.Color
-import android.graphics.PixelFormat
-import android.graphics.Rect
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.media.AudioManager
-import android.os.Build
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import android.view.Display
-import android.view.Gravity
-import android.view.KeyEvent
-import android.view.View
-import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
 
 /**
- * Surcouche au-dessus d'Instagram, YouTube et TikTok (aucune de ces apps n'est modifiée) :
- *  - compte le temps passé sur les vidéos courtes (Reels, Shorts, fil TikTok) ;
- *  - bloque quand : hors plage horaire, limite commune ou quota de l'app atteint, pause forcée ;
- *    le bouton est alors recouvert d'un cache de la couleur exacte de la barre, et on sort
- *    des vidéos courtes (« retour », ou onglet Profil sur TikTok) ;
- *  - affiche un écran « Respire » quelques secondes avant chaque ouverture ;
- *  - notification discrète du temps restant pendant le visionnage, widget mis à jour ;
- *  - mode strict : empêche d'ouvrir les pages de ReelsGuard dans les Paramètres.
+ * Surcouche au-dessus des apps surveillées (aucune n'est modifiée) :
+ *  - compte le temps et le nombre de vidéos courtes regardées ;
+ *  - bloque quand : mode Focus, hors plage horaire, limite ou quota atteint, quota de vidéos,
+ *    pause forcée ; le bouton est recouvert et on sort des vidéos courtes ;
+ *  - écran « Respire » avant chaque ouverture, intention du jour, friction progressive,
+ *    question de ressenti après une longue session ;
+ *  - mode strict : empêche d'ouvrir les pages de ReelsGuard dans les Paramètres ;
+ *  - édition Famille : navigation privée, sites bloqués, couvre-feu, temps scolaire,
+ *    mode devoirs, limites par app et par catégorie.
+ *
+ * Batterie : le service est piloté par les événements d'accessibilité. La boucle tourne chaque
+ * seconde seulement quand une app concernée est au premier plan, toutes les 5 s sinon, et
+ * s'arrête presque quand l'écran est éteint. Les compteurs sont écrits toutes les 30 s.
  */
 class ReelsGuardService : AccessibilityService() {
 
@@ -43,15 +35,19 @@ class ReelsGuardService : AccessibilityService() {
     private lateinit var schedule: Schedule
     private lateinit var notifier: Notifier
     private lateinit var family: FamilyConfig
-    private lateinit var windowManager: WindowManager
     private lateinit var powerManager: PowerManager
+    private lateinit var overlays: Overlays
+    private lateinit var detector: Detector
+    private lateinit var cover: TabCover
     private val handler = Handler(Looper.getMainLooper())
 
     private var currentRule: AppRule? = null
+    private var currentWeb = false
     private var lastTick = 0L
     private var lastKickOut = 0L
     private var warnedFiveMin = false
-    private var lastWidgetUpdate = 0L
+    private var lastMaintenance = 0L
+    private var relevantForeground = false
 
     // Détection stabilisée : il faut 2 s de suite pour entrer, 3 s pour sortir (évite les faux positifs)
     private var onTicks = 0
@@ -61,26 +57,27 @@ class ReelsGuardService : AccessibilityService() {
     // Versions web : dernière adresse lue par navigateur (la barre se masque pendant le défilement)
     private val lastUrl = HashMap<String, String>()
     private var webKicks = 0
+    private var privKicks = 0
 
-    // Session de visionnage (pause forcée + délai)
+    // Session de visionnage
     private var lastWatchingAt = 0L
     private var lastBreatheAt = 0L
     private var continuousMs = 0L
-    private var pauseUntil = 0L // heure murale (ms)
-
-    // Écran « Respire »
-    private var breatheView: View? = null
-    private var breatheCount: TextView? = null
+    private var sessionMs = 0L
+    private var sessionVideos = 0
+    private var frictionVideos = 0
+    private var moodAsked = false
+    private var lastSwipeAt = 0L
     private var breatheEndsAt = 0L
 
-    // Cache sur le bouton
-    private var tabCover: View? = null
-    private val coverBounds = Rect()
-    private var wantedBounds: Rect? = null
-    private var screenshotInFlight = false
-    private val colorCache = HashMap<String, Int>()
-
     private val screenHeight get() = resources.displayMetrics.heightPixels
+
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            store.flush()
+            idle()
+        }
+    }
 
     // ---------- cycle de vie ----------
 
@@ -90,23 +87,56 @@ class ReelsGuardService : AccessibilityService() {
         schedule = Schedule(this)
         notifier = Notifier(this)
         family = FamilyConfig(this)
-        if (Edition.isFamily) notifier.showParental()
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         powerManager = getSystemService(POWER_SERVICE) as PowerManager
+        overlays = Overlays(this, handler)
+        detector = Detector { screenHeight }
+        cover = TabCover(this) { toast(tr("Indisponible pour l'instant", "Unavailable for now")) }
+        RemoteRules.load(this)
+        TrustedClock.onManualChange = { c -> if (Edition.isFamily) UsageStore(c).logEvent(UsageStore.EV_CLOCK) }
+        if (Edition.isFamily) notifier.showParental()
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
+            else registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
+        }
         lastTick = SystemClock.elapsedRealtime()
         handler.post(ticker)
     }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        idle()
+        runCatching { unregisterReceiver(screenOff) }
+        if (::store.isInitialized) store.flush()
+        if (::overlays.isInitialized) { idle(); overlays.hideAll() }
         super.onDestroy()
     }
 
     override fun onInterrupt() = Unit
 
-    // Tout se fait dans la boucle d'une seconde.
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null || !::store.isInitialized) return
+        val pkg = event.packageName?.toString() ?: return
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                if (pkg == packageName || pkg in IGNORED_PACKAGES) return
+                val relevant = isRelevant(pkg)
+                if (relevant && !relevantForeground) {
+                    // Une app concernée vient de passer au premier plan : on réagit tout de suite.
+                    handler.removeCallbacks(ticker)
+                    handler.post(ticker)
+                }
+                relevantForeground = relevant
+            }
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
+                val rule = currentRule ?: return
+                if (rule.wholeApp || !(stableWatching || (currentWeb && onTicks > 0))) return
+                if (pkg in rule.packages || (currentWeb && WebRules.isBrowser(pkg))) onSwipe(rule)
+            }
+        }
+    }
+
+    private fun isRelevant(pkg: String): Boolean =
+        Edition.isFamily || AppRules.forPackage(pkg) != null || WebRules.isBrowser(pkg) ||
+            (pkg in SETTINGS_PACKAGES && schedule.strictEnabled)
 
     /** Racine de l'app réellement au premier plan (ignore clavier, barre système, nos surcouches). */
     private fun foregroundRoot(): AccessibilityNodeInfo? {
@@ -125,42 +155,50 @@ class ReelsGuardService : AccessibilityService() {
             }
     }
 
-    // ---------- boucle principale (1 fois par seconde) ----------
+    // ---------- boucle principale ----------
 
     private val ticker = object : Runnable {
         override fun run() {
+            var next = TICK_SLOW_MS
             try {
-                tick()
-            } catch (_: Exception) {
+                next = tick()
+            } catch (e: Exception) {
                 // Une app peut changer son interface : on ne plante jamais le service pour ça.
+                Diagnostics.logError(this@ReelsGuardService, "tick", e)
             }
-            handler.postDelayed(this, TICK_MS)
+            handler.removeCallbacks(this)
+            handler.postDelayed(this, next)
         }
     }
 
-    private fun tick() {
+    /** Retourne le délai avant le prochain passage. */
+    private fun tick(): Long {
         val now = SystemClock.elapsedRealtime()
         val elapsed = (now - lastTick).coerceAtMost(TICK_MS * 3) // plafonné si le téléphone a dormi
         lastTick = now
 
-        if (now - lastWidgetUpdate > 60_000L) {
-            lastWidgetUpdate = now
+        if (now - lastMaintenance > 60_000L) {
+            lastMaintenance = now
             RemainingWidget.update(this, force = false)
             UpdateChecker.check(this) // limité en interne à une fois toutes les 6 h
+            RemoteRules.refresh(this) // limité en interne à une fois par jour
+            Achievements.checkAndNotify(this)
             if (Edition.isFamily) notifier.showParental() // reste visible en permanence
         }
 
-        val root = if (powerManager.isInteractive) foregroundRoot() else null
+        if (!powerManager.isInteractive) { idle(); return TICK_OFF_MS }
+        val root = foregroundRoot()
+        val pkg = root?.packageName?.toString()
+        relevantForeground = pkg != null && isRelevant(pkg)
 
         // Mode strict : pas d'accès aux pages de ReelsGuard dans les Paramètres.
-        if (root != null && schedule.isLocked() && guardSettings(root, now)) return
+        if (root != null && schedule.isLocked() && guardSettings(root, now)) return TICK_MS
 
-        // Édition Famille : navigation privée, couvre-feu / temps scolaire, apps entières limitées.
+        // Édition Famille : navigation privée, sites, couvre-feu, devoirs, apps entières limitées.
         if (Edition.isFamily && root != null && ParentLock.isSetUp(this) && !ParentLock.sessionActive(this)) {
-            if (familyTick(root, now, elapsed)) return
+            if (familyTick(root, now, elapsed)) return TICK_MS
         }
 
-        val pkg = root?.packageName?.toString()
         var rule = pkg?.let { AppRules.forPackage(it) }
 
         // Version web dans un navigateur : l'adresse dit de quel site et de quelle page il s'agit.
@@ -173,19 +211,22 @@ class ReelsGuardService : AccessibilityService() {
             }
         }
 
-        if (rule != currentRule) {
-            removeCover()
+        if (rule?.name != currentRule?.name) {
+            cover.remove()
             onTicks = 0; offTicks = 0; stableWatching = false
+            detector.invalidate()
         }
         currentRule = rule
+        currentWeb = web
 
         if (root == null || rule == null) {
             idle()
-            return
+            endSessionIfNeeded(now)
+            return if (relevantForeground) TICK_MS else TICK_SLOW_MS
         }
         val r = rule!!
 
-        val raw = if (web) webWatching else isWatching(r, root)
+        val raw = if (web) webWatching else detector.isWatching(r, root)
         if (raw) { onTicks++; offTicks = 0 } else { offTicks++; onTicks = 0 }
         if (!stableWatching && onTicks >= 2) stableWatching = true
         if (stableWatching && offTicks >= 3) stableWatching = false
@@ -196,111 +237,156 @@ class ReelsGuardService : AccessibilityService() {
         // App désélectionnée ou jour non actif : aucune restriction, aucun comptage.
         if (!schedule.isAppEnabled(r) || !schedule.isActiveToday()) {
             idle()
-            return
+            return TICK_MS
         }
 
-        // Session : une coupure de plus de 2 min remet le compteur de visionnage continu à zéro.
+        val reason0 = Guard.blockReason(this, store, schedule, r)
+
+        // Nouvelle ouverture (après plus d'une minute sans vidéos courtes) : intention, puis « Respire ».
         val gap = now - lastWatchingAt
         if (watching) {
-            if (gap > ENTRY_GAP_MS && now - lastBreatheAt > BREATHE_COOLDOWN_MS &&
-                blockReason(r) == null && schedule.delayEnabled && breatheView == null) {
-                startBreathe(now)
+            if (gap > ENTRY_GAP_MS && reason0 == null && !overlays.isShown(Overlays.BREATHE) && !overlays.isShown(Overlays.INTENTION)) {
+                if (gap > SESSION_GAP_MS) newSession()
+                if (schedule.intentionEnabled && !store.hasIntentionToday()) {
+                    overlays.showIntention { m ->
+                        store.setIntentionToday(m)
+                        overlays.mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY)
+                    }
+                } else if (schedule.delayEnabled && now - lastBreatheAt > BREATHE_COOLDOWN_MS) {
+                    lastBreatheAt = now
+                    breatheEndsAt = now + schedule.delaySeconds * 1000L
+                    overlays.showBreathe(schedule.delaySeconds) { performGlobalAction(GLOBAL_ACTION_BACK) }
+                }
+                if (sessionVideos == 0) onSwipe(r) // la première vidéo compte aussi
             }
             lastWatchingAt = now
         } else {
-            stopBreathe(resume = false)
-            if (gap > SESSION_GAP_MS) continuousMs = 0
+            overlays.hideBreathe(resume = false)
+            overlays.hide(Overlays.FRICTION)
+            endSessionIfNeeded(now)
         }
 
         // Écran « Respire » : compte à rebours, pas de comptage pendant ce temps.
-        breatheView?.let {
+        if (overlays.isShown(Overlays.BREATHE)) {
             val left = breatheEndsAt - now
-            if (left <= 0) stopBreathe(resume = true)
-            else breatheCount?.text = "${(left + 999) / 1000}"
+            if (left <= 0) overlays.hideBreathe(resume = true) else overlays.updateBreathe((left + 999) / 1000)
         }
-        val breathing = breatheView != null
+        val paused = overlays.isShown(Overlays.BREATHE) || overlays.isShown(Overlays.INTENTION)
 
         // Comptage
-        if (watching && !breathing && blockReason(r) == null) {
+        if (watching && !paused && reason0 == null) {
             store.addUsage(r, elapsed)
+            sessionMs += elapsed
             maybeWarn(r)
-            if (schedule.pauseEnabled) {
-                continuousMs += elapsed
-                if (continuousMs >= schedule.pauseAfterMin * 60_000L) {
-                    continuousMs = 0
-                    pauseUntil = System.currentTimeMillis() + schedule.pauseLengthMin * 60_000L
-                }
+            continuousMs += elapsed
+            if (schedule.pauseEnabled && continuousMs >= schedule.pauseAfterMin * 60_000L) {
+                continuousMs = 0
+                schedule.pauseUntil = TrustedClock.nowMs(this) + schedule.pauseLengthMin * 60_000L
             }
         }
 
         // Blocage
-        val reason = blockReason(r)
+        val reason = Guard.blockReason(this, store, schedule, r)
         if (reason != null) {
-            stopBreathe(resume = false)
+            overlays.hideBreathe(resume = false)
+            overlays.hide(Overlays.FRICTION)
+            overlays.hide(Overlays.INTENTION)
             notifier.cancel()
-            updateCover(if (web) null else findTab(r, root), root.packageName.toString())
+            cover.update(if (web) null else detector.findTab(r, root), root.packageName.toString())
             if (watching && now - lastKickOut > KICK_COOLDOWN_MS) {
                 lastKickOut = now
                 kickOut(r, root, reason, web)
             }
         } else {
-            removeCover()
-            if (watching && !breathing) notifier.show("${store.remainingFor(r) / 60_000 + 1} min restantes")
-            else notifier.cancel()
+            cover.remove()
+            if (watching && !paused) notifier.show(remainingText(r)) else notifier.cancel()
+        }
+        return TICK_MS
+    }
+
+    private fun remainingText(r: AppRule): String {
+        val min = store.remainingFor(r) / 60_000 + 1
+        val base = tr("$min min restantes", "$min min left")
+        val vl = schedule.videoLimit
+        return if (vl >= 0) base + " · " + tr("${(vl - store.videosToday).coerceAtLeast(0)} vidéos", "${(vl - store.videosToday).coerceAtLeast(0)} videos") else base
+    }
+
+    private fun newSession() {
+        continuousMs = 0; sessionMs = 0; sessionVideos = 0; frictionVideos = 0; moodAsked = false
+    }
+
+    /** Fin de session (plus de vidéos depuis quelques secondes) : question de ressenti si elle a été longue. */
+    private fun endSessionIfNeeded(now: Long) {
+        if (lastWatchingAt == 0L) return
+        val gap = now - lastWatchingAt
+        if (gap > SESSION_GAP_MS) continuousMs = 0
+        if (!moodAsked && gap in 3_000L..60_000L && sessionMs >= MOOD_MIN_SESSION_MS && schedule.moodEnabled) {
+            moodAsked = true
+            val minutes = (sessionMs / 60_000).toInt()
+            overlays.showMood(minutes) { score -> store.addMood(minutes, score) }
         }
     }
 
-    /** Raison du blocage pour cette app, ou null si les vidéos courtes sont autorisées. */
-    private fun blockReason(rule: AppRule): String? = when {
-        !schedule.isInWindow() -> "Hors plage horaire"
-        store.isLimitReached -> "Limite atteinte"
-        store.remainingFor(rule) <= 0 -> "Quota de l'app atteint"
-        System.currentTimeMillis() < pauseUntil ->
-            "Pause : encore ${(pauseUntil - System.currentTimeMillis()) / 60_000 + 1} min"
-        else -> null
+    /** Nouvelle vidéo (balayage dans le lecteur) : compteur, quota de vidéos, friction progressive. */
+    private fun onSwipe(rule: AppRule) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastSwipeAt < SWIPE_DEBOUNCE_MS) return
+        lastSwipeAt = now
+        if (!schedule.isAppEnabled(rule) || !schedule.isActiveToday()) return
+        if (Guard.blockReason(this, store, schedule, rule) != null) return
+        store.addVideo(rule)
+        sessionVideos++
+        if (schedule.frictionEnabled && continuousMs >= schedule.frictionAfterMin * 60_000L &&
+            !overlays.isShown(Overlays.BREATHE) && !overlays.isShown(Overlays.INTENTION)) {
+            frictionVideos++
+            val seconds = (2 + frictionVideos / 2).coerceAtMost(10)
+            overlays.showFriction(seconds, sessionVideos) { performGlobalAction(GLOBAL_ACTION_BACK) }
+        }
     }
 
     private fun idle() {
-        hideKidBlockIfStale()
-        removeCover()
-        stopBreathe(resume = false)
-        if (::notifier.isInitialized) notifier.cancel()
+        if (!::cover.isInitialized) return
+        cover.remove()
+        overlays.hideBreathe(resume = false)
+        overlays.hide(Overlays.FRICTION)
+        notifier.cancel()
     }
 
     private fun kickOut(rule: AppRule, root: AccessibilityNodeInfo, msg: String, web: Boolean = false) {
-        if (web) {
-            // Navigateur : page précédente ; si on y est toujours, retour à l'écran d'accueil.
-            webKicks++
-            performGlobalAction(if (webKicks >= 3) GLOBAL_ACTION_HOME else GLOBAL_ACTION_BACK)
-            toastOrKid(msg)
-            return
-        }
-        if (rule.wholeApp) {
-            performGlobalAction(GLOBAL_ACTION_HOME)
-            toastOrKid(msg)
-            return
-        }
-        if (rule.redirectTabLabels.isNotEmpty()) {
-            val target = findBottomNode(root, rule.redirectTabLabels, rule.navTopToo)
-            if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                toastOrKid(msg)
-                return
+        when {
+            web -> {
+                // Navigateur : page précédente ; si on y est toujours, retour à l'écran d'accueil.
+                webKicks++
+                performGlobalAction(if (webKicks >= 3) GLOBAL_ACTION_HOME else GLOBAL_ACTION_BACK)
+            }
+            rule.wholeApp -> performGlobalAction(GLOBAL_ACTION_HOME)
+            else -> {
+                val target = if (rule.redirectTabLabels.isNotEmpty())
+                    detector.findBottomNode(root, rule.redirectTabLabels, rule.navTopToo) else null
+                if (target == null || !target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                }
             }
         }
-        performGlobalAction(GLOBAL_ACTION_BACK)
-        toastOrKid(msg)
+        showBlock(msg, canRequest = Edition.isFamily)
     }
 
-    private fun toastOrKid(msg: String) {
-        if (Edition.isFamily) showKidBlock(msg, "Demande à un parent si tu as besoin de plus de temps.", canRequest = true)
-        else toast(msg)
+    private fun showBlock(title: String, body: String? = null, canRequest: Boolean) {
+        val text = body ?: if (Edition.isFamily) tr("Demande à un parent si tu as besoin de plus de temps.",
+            "Ask a parent if you need more time.")
+        else {
+            val saved = store.savedTotalMin
+            if (saved >= 60) tr("Déjà ${fmtMinutes(saved)} récupérées depuis le début. Continue comme ça.",
+                "Already ${fmtMinutes(saved)} won back since you started. Keep it up.")
+            else tr("Ce temps est à toi. Qu'est-ce que tu vas en faire ?", "This time is yours. What will you do with it?")
+        }
+        overlays.showBlock(title, text, canRequest, schedule.goodApps) { toast(it) }
     }
 
     // ---------- édition Famille ----------
 
     private var browserCache: Set<String> = emptySet()
     private var browserCacheAt = 0L
-    private var privKicks = 0
 
     private fun browsers(now: Long): Set<String> {
         if (now - browserCacheAt > 10 * 60_000L || browserCache.isEmpty()) {
@@ -310,138 +396,73 @@ class ReelsGuardService : AccessibilityService() {
         return browserCache
     }
 
+    private fun familyKick(now: Long, action: Int, block: () -> Unit) {
+        idle()
+        if (now - lastKickOut > KICK_COOLDOWN_MS) {
+            lastKickOut = now
+            performGlobalAction(action)
+            block()
+        }
+    }
+
     /** Retourne true si l'app au premier plan a été traitée (bloquée ou comptée) ici. */
     private fun familyTick(root: AccessibilityNodeInfo, now: Long, elapsed: Long): Boolean {
         val pkg = root.packageName?.toString() ?: return false
         if (pkg == packageName || pkg in IGNORED_PACKAGES) return false
 
-        // 1. Navigation privée : désactivée dans tous les navigateurs
+        // 1. Navigateurs : navigation privée désactivée, sites bloqués
         if (pkg in browsers(now)) {
-            if (isPrivateBrowsing(root)) {
-                idle()
-                if (now - lastKickOut > KICK_COOLDOWN_MS) {
-                    lastKickOut = now
-                    privKicks++
-                    performGlobalAction(if (privKicks >= 3) GLOBAL_ACTION_HOME else GLOBAL_ACTION_BACK)
+            if (detector.isPrivateBrowsing(root)) {
+                familyKick(now, if (++privKicks >= 3) GLOBAL_ACTION_HOME else GLOBAL_ACTION_BACK) {
                     store.logEvent(UsageStore.EV_PRIVATE)
-                    toast("La navigation privée est désactivée")
+                    toast(tr("La navigation privée est désactivée", "Private browsing is turned off"))
                 }
                 return true
             }
             privKicks = 0
-        }
-
-        // 2. Couvre-feu / temps scolaire : seules les apps autorisées restent utilisables
-        family.activeRestriction()?.let { name ->
-            if (pkg !in family.allowedNow()) {
-                idle()
-                if (now - lastKickOut > KICK_COOLDOWN_MS) {
-                    lastKickOut = now
-                    performGlobalAction(GLOBAL_ACTION_HOME)
-                    store.logEvent(UsageStore.EV_RESTRICTED)
-                    showKidBlock(name, "Cette app n'est pas disponible pour le moment.", canRequest = false)
+            val url = WebRules.readUrl(root, pkg)
+            if (url != null && WebRules.isBlockedSite(url, family.blockedSites, family.adultFilter)) {
+                familyKick(now, GLOBAL_ACTION_BACK) {
+                    store.logEvent(UsageStore.EV_SITE)
+                    toast(tr("Ce site est bloqué", "This site is blocked"))
                 }
                 return true
             }
         }
 
-        // 3. App entière limitée par le parent (ne compte pas dans la limite des vidéos courtes)
+        // 2. Couvre-feu / temps scolaire / devoirs : seules les apps autorisées restent utilisables
+        family.activeRestriction()?.let { name ->
+            if (pkg !in family.allowedNow()) {
+                familyKick(now, GLOBAL_ACTION_HOME) {
+                    store.logEvent(UsageStore.EV_RESTRICTED)
+                    showBlock(name, tr("Cette app n'est pas disponible pour le moment.", "This app isn't available right now."), canRequest = false)
+                }
+                return true
+            }
+        }
+
+        // 3. App entière ou catégorie limitée par le parent (hors limite des vidéos courtes)
         val rule = family.ruleFor(pkg) ?: return false
-        if (rule != currentRule) { removeCover(); currentRule = rule }
-        val limitMs = (family.limitFor(pkg) + store.bonusToday()) * 60_000L
+        if (rule.name != currentRule?.name) { cover.remove(); currentRule = rule }
+        val limitMs = (family.limitForRule(rule) + store.bonusToday()) * 60_000L
         val used = store.usedToday(rule)
         if (limitMs <= 0 || used >= limitMs) {
-            idle()
-            if (now - lastKickOut > KICK_COOLDOWN_MS) {
-                lastKickOut = now
-                performGlobalAction(GLOBAL_ACTION_HOME)
-                showKidBlock("Temps écoulé", "C'est fini pour aujourd'hui avec cette app.", canRequest = true)
+            familyKick(now, GLOBAL_ACTION_HOME) {
+                showBlock(tr("Temps écoulé", "Time's up"), tr("C'est fini pour aujourd'hui avec cette app.", "That's it for today with this app."), canRequest = true)
             }
         } else {
             store.addAppOnlyUsage(rule, elapsed)
-            notifier.show("${(limitMs - used) / 60_000 + 1} min restantes")
+            val m = (limitMs - used) / 60_000 + 1
+            notifier.show(tr("$m min restantes", "$m min left"))
         }
         return true
-    }
-
-    /** Navigation privée : textes propres à ce mode dans l'interface du navigateur (hors contenu des pages). */
-    private fun isPrivateBrowsing(root: AccessibilityNodeInfo): Boolean {
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
-        var n = 0
-        while (queue.isNotEmpty() && n < 700) {
-            val node = queue.removeFirst(); n++
-            if (node.className?.toString()?.contains("WebView") == true) continue // contenu des sites ignoré
-            val t = ((node.text ?: "").toString() + " " + (node.contentDescription ?: "").toString()).lowercase()
-            if (t.isNotBlank() && PRIVATE_KEYS.any { it in t }) return true
-            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
-        }
-        return false
-    }
-
-    // Écran de blocage pour l'enfant
-    private var kidView: View? = null
-    private var kidShownAt = 0L
-
-    private fun showKidBlock(title: String, body: String, canRequest: Boolean) {
-        val now = SystemClock.elapsedRealtime()
-        if (kidView != null || now - kidShownAt < 15_000L) { toast(title); return }
-        kidShownAt = now
-        val d = resources.displayMetrics.density
-        fun t(s: String, size: Float, color: Int, face: String) = TextView(this).apply {
-            text = s; textSize = size; setTextColor(color); gravity = Gravity.CENTER
-            typeface = Typeface.create(face, Typeface.NORMAL); includeFontPadding = false
-        }
-        fun btn(label: String, bg: Int, fg: Int, onClick: () -> Unit) = t(label, 16f, fg, "sans-serif-medium").apply {
-            background = GradientDrawable().apply { setColor(bg); cornerRadius = 28 * d }
-            setPadding((30 * d).toInt(), (15 * d).toInt(), (30 * d).toInt(), (15 * d).toInt())
-            setOnClickListener { onClick() }
-        }
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            setBackgroundColor(0xF20E0E0E.toInt()); isClickable = true
-            setPadding((32 * d).toInt(), 0, (32 * d).toInt(), 0)
-        }
-        col.addView(t("⏳", 56f, 0xFFF2F2F2.toInt(), "sans-serif"))
-        col.addView(t(title, 30f, 0xFFF2F2F2.toInt(), "sans-serif-medium"), LinearLayout.LayoutParams(-2, -2).apply { topMargin = (20 * d).toInt() })
-        col.addView(t(body, 16f, 0xFF8A8A8A.toInt(), "sans-serif").apply { setLineSpacing(0f, 1.25f) },
-            LinearLayout.LayoutParams(-2, -2).apply { topMargin = (14 * d).toInt() })
-        if (canRequest) {
-            col.addView(btn("Demander plus de temps", 0xFFFF5A36.toInt(), 0xFFFFFFFF.toInt()) {
-                hideKidBlock()
-                startActivity(android.content.Intent(this, RequestTimeActivity::class.java)
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-            }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (36 * d).toInt() })
-        }
-        col.addView(btn("OK", 0xFFF2F2F2.toInt(), 0xFF111111.toInt()) { hideKidBlock() },
-            LinearLayout.LayoutParams(-2, -2).apply { topMargin = (14 * d).toInt() })
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        )
-        runCatching { windowManager.addView(col, params) }.onSuccess {
-            kidView = col
-            handler.postDelayed({ hideKidBlock() }, 12_000L)
-        }
-    }
-
-    /** L'écran enfant se ferme seul ; rien à faire ici sinon. */
-    private fun hideKidBlockIfStale() {
-        if (kidView != null && SystemClock.elapsedRealtime() - kidShownAt > 12_000L) hideKidBlock()
-    }
-
-    private fun hideKidBlock() {
-        kidView?.let { runCatching { windowManager.removeView(it) } }
-        kidView = null
     }
 
     private fun maybeWarn(rule: AppRule) {
         val remaining = store.remainingFor(rule)
         if (!warnedFiveMin && remaining in 1..5 * 60_000L && store.limitMinutes > 5) {
             warnedFiveMin = true
-            toast("5 min restantes")
+            toast(tr("5 min restantes", "5 min left"))
         }
         if (remaining > 5 * 60_000L) warnedFiveMin = false
     }
@@ -460,310 +481,43 @@ class ReelsGuardService : AccessibilityService() {
             performGlobalAction(GLOBAL_ACTION_BACK)
             if (Edition.isFamily) {
                 store.logEvent(UsageStore.EV_SETTINGS)
-                toast("Protégé par le code parent")
-            } else toast("Mode strict : déverrouille d'abord dans ReelsGuard")
+                toast(tr("Protégé par le code parent", "Protected by the parent code"))
+            } else toast(tr("Mode strict : déverrouille d'abord dans ReelsGuard", "Strict mode: unlock in ReelsGuard first"))
         }
         return true
     }
 
-    // ---------- écran « Respire » ----------
-
-    private fun startBreathe(now: Long) {
-        lastBreatheAt = now
-        breatheEndsAt = now + schedule.delaySeconds * 1000L
-        mediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
-
-        val dark = 0xF20E0E0E.toInt()
-        val fg = 0xFFF2F2F2.toInt()
-        val muted = 0xFF8A8A8A.toInt()
-        val d = resources.displayMetrics.density
-        fun t(s: String, size: Float, color: Int, face: String) = TextView(this).apply {
-            text = s; textSize = size; setTextColor(color); gravity = Gravity.CENTER
-            typeface = Typeface.create(face, Typeface.NORMAL); includeFontPadding = false
-        }
-
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(dark)
-            isClickable = true // absorbe les appuis
-        }
-        col.addView(t("Respire", 32f, fg, "sans-serif-light"))
-        val count = t("", 72f, fg, "sans-serif-light").apply { setPadding(0, (24 * d).toInt(), 0, (24 * d).toInt()) }
-        col.addView(count)
-        col.addView(t("Tu veux vraiment regarder ?", 15f, muted, "sans-serif"))
-        col.addView(t("Quitter", 15f, 0xFF111111.toInt(), "sans-serif-medium").apply {
-            background = GradientDrawable().apply { setColor(fg); cornerRadius = 28 * d }
-            setPadding((32 * d).toInt(), (14 * d).toInt(), (32 * d).toInt(), (14 * d).toInt())
-            setOnClickListener {
-                stopBreathe(resume = false)
-                performGlobalAction(GLOBAL_ACTION_BACK)
-            }
-        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (40 * d).toInt() })
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT
-        )
-        runCatching { windowManager.addView(col, params) }.onSuccess {
-            breatheView = col
-            breatheCount = count
-            count.text = "${schedule.delaySeconds}"
-        }
-    }
-
-    private fun stopBreathe(resume: Boolean) {
-        val v = breatheView ?: return
-        runCatching { windowManager.removeView(v) }
-        breatheView = null
-        breatheCount = null
-        if (resume) mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
-    }
-
-    private fun mediaKey(code: Int) {
-        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        runCatching {
-            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
-            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
-        }
-    }
-
-    // ---------- détection dans l'interface des apps ----------
-
-    /** Vrai si l'écran affiche des vidéos courtes pour cette app. */
-    private fun isWatching(rule: AppRule, root: AccessibilityNodeInfo): Boolean {
-        if (rule.wholeApp) return true
-        val pkg = root.packageName.toString()
-        if (rule.viewerIds.any { id ->
-                root.findAccessibilityNodeInfosByViewId("$pkg:id/$id").any { it.isVisibleToUser }
-            }) return true
-
-        // Textes propres au fil de vidéos, cherchés dans le haut de l'écran.
-        if (rule.viewerTexts.any { label ->
-                root.findAccessibilityNodeInfosByText(label).any { node ->
-                    node.isVisibleToUser && node.label().equals(label, ignoreCase = true) &&
-                        node.bounds().top < screenHeight * rule.viewerTextMaxTop
-                }
-            }) return true
-
-        if (rule.markerIdParts.isNotEmpty() && hasMarker(rule, root)) return true
-
-        // Repli : un élément quasi plein écran dont l'identifiant évoque des vidéos courtes.
-        if (rule.viewerIdParts.isNotEmpty() && hasFullscreenViewer(rule, root, 0)) return true
-
-        // Dernier repli : l'onglet concerné de la barre du bas est sélectionné.
-        return findTab(rule, root)?.isSelected == true
-    }
-
-    /** Parcours en largeur de l'arbre, sans filtre de visibilité (cf. Shorts-Blocker). */
-    private fun hasMarker(rule: AppRule, root: AccessibilityNodeInfo): Boolean {
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
-        var scanned = 0
-        while (queue.isNotEmpty() && scanned < 1500) {
-            val n = queue.removeFirst()
-            scanned++
-            val id = n.viewIdResourceName?.lowercase()
-            if (id != null && n.isVisibleToUser && rule.markerIdParts.any { it in id }) return true
-            for (i in 0 until n.childCount) n.getChild(i)?.let(queue::add)
-        }
-        return false
-    }
-
-    private fun hasFullscreenViewer(rule: AppRule, node: AccessibilityNodeInfo?, depth: Int): Boolean {
-        if (node == null || depth > 30) return false
-        val id = node.viewIdResourceName?.substringAfter(":id/")?.lowercase()
-        if (id != null && node.isVisibleToUser &&
-            rule.viewerIdParts.any { it in id } &&
-            rule.viewerIdExclusions.none { it in id } &&
-            node.bounds().height() > screenHeight * rule.fullscreenRatio
-        ) return true
-        for (i in 0 until node.childCount) {
-            if (hasFullscreenViewer(rule, node.getChild(i), depth + 1)) return true
-        }
-        return false
-    }
+    // ---------- diagnostic ----------
 
     private var lastDump = 0L
 
     private fun reportDiagnostics(rule: AppRule, root: AccessibilityNodeInfo, watching: Boolean, now: Long) {
-        Diagnostics.setStatus(this, rule.name, watching, findTab(rule, root) != null)
-        if (Diagnostics.isEnabled(this) && now - lastDump > 3_000L) {
-            lastDump = now
-            Diagnostics.saveDump(
-                this,
-                "${rule.name} (${root.packageName}) · vidéos courtes détectées : $watching · écran ${screenHeight}px",
-                root
-            )
+        if (now - lastDump < 3_000L) return
+        lastDump = now
+        Diagnostics.setStatus(this, rule.name, watching, detector.findTab(rule, root) != null)
+        if (Diagnostics.isEnabled(this)) {
+            Diagnostics.saveDump(this,
+                "${rule.name} (${root.packageName}) · " + tr("vidéos courtes détectées", "short videos detected") + " : $watching · ${screenHeight}px",
+                root)
         }
     }
-
-    /** Le bouton à cacher dans la barre du bas, s'il est à l'écran. */
-    private fun findTab(rule: AppRule, root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        if (rule.wholeApp) return null
-        val pkg = root.packageName.toString()
-        for (id in rule.tabIds) {
-            root.findAccessibilityNodeInfosByViewId("$pkg:id/$id")
-                .firstOrNull { it.isVisibleToUser }
-                ?.let { return it }
-        }
-        return findBottomNode(root, rule.tabLabels, rule.navTopToo)
-    }
-
-    /**
-     * Élément cliquable de la barre d'onglets dont le libellé commence par l'un des [labels].
-     * Barre du bas uniquement, ou aussi barre du haut si [allowTop].
-     */
-    private fun findBottomNode(
-        root: AccessibilityNodeInfo,
-        labels: List<String>,
-        allowTop: Boolean = false,
-    ): AccessibilityNodeInfo? {
-        for (label in labels) {
-            for (node in root.findAccessibilityNodeInfosByText(label)) {
-                if (!node.isVisibleToUser) continue
-                if (!node.label().startsWith(label, ignoreCase = true)) continue
-                val clickable = node.clickableSelfOrParent() ?: continue
-                val top = clickable.bounds().top
-                if (top > screenHeight * 0.8) return clickable
-                if (allowTop && top < screenHeight * 0.25 && clickable.bounds().height() < screenHeight * 0.12) return clickable
-            }
-        }
-        return null
-    }
-
-    private fun AccessibilityNodeInfo.label(): String =
-        (text ?: contentDescription)?.toString()?.trim().orEmpty()
-
-    private fun AccessibilityNodeInfo.bounds(): Rect = Rect().also { getBoundsInScreen(it) }
-
-    private fun AccessibilityNodeInfo.clickableSelfOrParent(): AccessibilityNodeInfo? {
-        var n: AccessibilityNodeInfo? = this
-        repeat(4) {
-            if (n == null) return null
-            if (n!!.isClickable) return n
-            n = n!!.parent
-        }
-        return null
-    }
-
-    // ---------- cache par-dessus le bouton ----------
-
-    private fun updateCover(tab: AccessibilityNodeInfo?, pkg: String) {
-        val bounds = tab?.bounds()
-        if (bounds == null || bounds.isEmpty) {
-            removeCover()
-            return
-        }
-        wantedBounds = Rect(bounds)
-        val existing = tabCover
-        if (existing != null) {
-            if (bounds != coverBounds) {
-                coverBounds.set(bounds)
-                runCatching { windowManager.updateViewLayout(existing, coverParams(bounds)) }
-            }
-            return
-        }
-
-        // Couleur exacte de la barre, prélevée une fois par app/thème puis mémorisée.
-        val key = "$pkg|${isNight()}|${bounds.top}"
-        colorCache[key]?.let { addCover(bounds, it); return }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            if (screenshotInFlight) return
-            screenshotInFlight = true
-            val target = Rect(bounds)
-            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
-                override fun onSuccess(result: ScreenshotResult) {
-                    screenshotInFlight = false
-                    val color = runCatching { sampleBarColor(result, target) }.getOrNull() ?: fallbackColor()
-                    runCatching { result.hardwareBuffer.close() }
-                    colorCache[key] = color
-                    if (tabCover == null && wantedBounds == target) addCover(target, color)
-                }
-
-                override fun onFailure(errorCode: Int) {
-                    screenshotInFlight = false
-                    if (tabCover == null && wantedBounds == target) addCover(target, fallbackColor())
-                }
-            })
-        } else {
-            addCover(bounds, fallbackColor())
-        }
-    }
-
-    /** Prend plusieurs points en bordure du bouton et garde la couleur la plus fréquente. */
-    private fun sampleBarColor(result: ScreenshotResult, r: Rect): Int? {
-        val hw = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace) ?: return null
-        val bmp = hw.copy(Bitmap.Config.ARGB_8888, false)
-        hw.recycle()
-        val points = listOf(
-            r.left + 4 to r.centerY(), r.right - 5 to r.centerY(),
-            r.centerX() to r.top + 3, r.centerX() to r.bottom - 4,
-            r.left + 4 to r.top + 3, r.right - 5 to r.bottom - 4,
-        )
-        val colors = points.mapNotNull { (x, y) ->
-            if (x in 0 until bmp.width && y in 0 until bmp.height) bmp.getPixel(x, y) else null
-        }
-        bmp.recycle()
-        return colors.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
-    }
-
-    private fun coverParams(b: Rect) = WindowManager.LayoutParams(
-        b.width(),
-        b.height(),
-        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-        PixelFormat.TRANSLUCENT
-    ).apply {
-        gravity = Gravity.TOP or Gravity.START
-        x = b.left
-        y = b.top
-    }
-
-    private fun addCover(bounds: Rect, color: Int) {
-        if (tabCover != null) return
-        val view = View(this).apply {
-            setBackgroundColor(color)
-            isClickable = true // absorbe les appuis
-            setOnClickListener { toast("Indisponible pour l'instant") }
-        }
-        runCatching { windowManager.addView(view, coverParams(bounds)) }.onSuccess {
-            tabCover = view
-            coverBounds.set(bounds)
-        }
-    }
-
-    private fun removeCover() {
-        wantedBounds = null
-        tabCover?.let { runCatching { windowManager.removeView(it) } }
-        tabCover = null
-        coverBounds.setEmpty()
-    }
-
-    private fun isNight() =
-        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-
-    private fun fallbackColor() = if (isNight()) Color.BLACK else Color.WHITE
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     companion object {
         private const val TICK_MS = 1_000L
+        private const val TICK_SLOW_MS = 5_000L
+        private const val TICK_OFF_MS = 30_000L
         private const val KICK_COOLDOWN_MS = 1_500L
+        private const val SWIPE_DEBOUNCE_MS = 700L
         /** Absence de vidéos courtes au-delà de laquelle un retour compte comme une nouvelle ouverture. */
         private const val ENTRY_GAP_MS = 60_000L
         /** Délai minimal entre deux écrans « Respire ». */
         private const val BREATHE_COOLDOWN_MS = 5 * 60_000L
-        /** Absence au-delà de laquelle le visionnage continu (pause forcée) repart de zéro. */
+        /** Absence au-delà de laquelle la session (pause forcée, friction) repart de zéro. */
         private const val SESSION_GAP_MS = 2 * 60_000L
+        /** Session minimale avant de demander le ressenti. */
+        private const val MOOD_MIN_SESSION_MS = 3 * 60_000L
 
         private val IGNORED_PACKAGES = setOf(
             "com.android.systemui",
@@ -772,23 +526,20 @@ class ReelsGuardService : AccessibilityService() {
             "com.touchtype.swiftkey",
         )
 
-        /** Textes qui n'apparaissent qu'en navigation privée (ou dans le menu pour l'ouvrir). */
-        private val PRIVATE_KEYS = listOf(
-            "vous êtes en navigation privée", "onglet de navigation privée", "nouvel onglet privé", "fenêtre privée",
-            "mythes courants sur la navigation privée", "mode secret", "navigation inprivate", "inprivate",
-            "onglets privés", "you've gone incognito", "you’ve gone incognito", "new incognito tab",
-            "new private tab", "private window", "common myths about private browsing", "secret mode",
-            "private tabs", "new inprivate tab",
-        )
-
-        private val SETTINGS_PACKAGES = setOf(
-            "com.samsung.android.lool", "com.samsung.android.sm", "com.samsung.android.sm_cn",
-            "com.miui.securitycenter", "com.coloros.safecenter", "com.huawei.systemmanager",
+        /**
+         * Paramètres, gestionnaires de batterie / sécurité des constructeurs, installeurs :
+         * en mode strict (ou Famille), les pages qui mentionnent ReelsGuard y sont refermées.
+         */
+        val SETTINGS_PACKAGES = setOf(
             "com.android.settings",
-            "com.samsung.accessibility",
-            "com.google.android.packageinstaller",
-            "com.android.packageinstaller",
-            "com.google.android.permissioncontroller",
+            "com.samsung.android.lool", "com.samsung.android.sm", "com.samsung.android.sm_cn",
+            "com.samsung.accessibility", "com.samsung.android.packageinstaller",
+            "com.miui.securitycenter", "com.miui.powerkeeper", "com.miui.permcenter", "com.xiaomi.misettings",
+            "com.coloros.safecenter", "com.coloros.oppoguardelf", "com.oplus.battery", "com.oplus.safecenter",
+            "com.oneplus.security", "com.huawei.systemmanager", "com.hihonor.systemmanager",
+            "com.vivo.permissionmanager", "com.iqoo.secure", "com.transsion.phonemaster",
+            "com.google.android.packageinstaller", "com.android.packageinstaller",
+            "com.google.android.permissioncontroller", "com.android.permissioncontroller",
         )
     }
 }

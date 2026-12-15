@@ -1,10 +1,9 @@
-# Vérifie que le projet compile à chaque push et pull request.
-# L'APK de test (debug) est disponible dans l'onglet Actions pendant 14 jours.
+# Vérifie que le projet compile et que les tests passent à chaque push et pull request.
+# Les APK de test (debug) sont disponibles dans l'onglet Actions pendant 14 jours.
 name: CI
 
 on:
   push:
-    branches: [main, ReelGuardFamille]
   pull_request:
   workflow_dispatch:
 
@@ -21,24 +20,26 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.7"
+          gradle-version: "8.11.1"
 
-      - name: Compiler (debug)
+      - name: Compiler et tester (perso + famille)
         shell: bash
         run: |
           set -o pipefail
-          gradle assemblePersoDebug assembleFamilleDebug --no-daemon 2>&1 | tee build.log
+          gradle testPersoDebugUnitTest testFamilleDebugUnitTest assemblePersoDebug assembleFamilleDebug --no-daemon --continue 2>&1 | tee build.log
 
       - name: Remonter les erreurs
         if: failure()
         shell: bash
         run: |
-          grep -E "^e: |error:|ERROR:|AAPT" build.log | head -40 | while IFS= read -r line; do
+          grep -E "^e: |error:|ERROR:|AAPT|FAILED|Test.*>.*FAILED|expected:" build.log | head -60 | while IFS= read -r line; do
             echo "::error::${line}"
           done
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: ReelsGuard-debug
           path: app/build/outputs/apk/*/debug/*.apk
           retention-days: 14
+          if-no-files-found: ignore

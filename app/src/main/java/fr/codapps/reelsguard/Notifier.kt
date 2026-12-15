@@ -15,7 +15,7 @@ class Notifier(private val ctx: Context) {
 
     init {
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Temps restant", NotificationManager.IMPORTANCE_LOW).apply {
+            NotificationChannel(CHANNEL, tr("Temps restant", "Time left"), NotificationManager.IMPORTANCE_LOW).apply {
                 setShowBadge(false)
                 setSound(null, null)
                 enableVibration(false)
@@ -43,21 +43,37 @@ class Notifier(private val ctx: Context) {
     /** Édition Famille : notification permanente, pour que l'enfant sache que le contrôle parental est actif. */
     fun showParental() {
         nm.createNotificationChannel(
-            NotificationChannel(PARENTAL, "Contrôle parental", NotificationManager.IMPORTANCE_LOW).apply {
+            NotificationChannel(PARENTAL, tr("Contrôle parental", "Parental control"), NotificationManager.IMPORTANCE_LOW).apply {
                 setShowBadge(false); setSound(null, null); enableVibration(false)
             }
         )
         val open = PendingIntent.getActivity(ctx, 3, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(ctx, PARENTAL)
             .setSmallIcon(R.drawable.ic_fg)
-            .setContentTitle("Contrôle parental actif")
-            .setContentText("ReelsGuard Famille limite le temps d'écran sur cet appareil.")
+            .setContentTitle(tr("Contrôle parental actif", "Parental control on"))
+            .setContentText(tr("ReelsGuard Famille limite le temps d'écran sur cet appareil.", "ReelsGuard Famille limits screen time on this device."))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setContentIntent(open)
             .build()
         runCatching { nm.notify(PARENTAL_ID, n) }
+    }
+
+    /** Nouveau badge débloqué. */
+    fun badge(title: String, text: String) {
+        nm.createNotificationChannel(
+            NotificationChannel(BADGES, tr("Badges", "Badges"), NotificationManager.IMPORTANCE_DEFAULT)
+        )
+        val open = PendingIntent.getActivity(ctx, 4, Intent(ctx, StatsActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val n = Notification.Builder(ctx, BADGES)
+            .setSmallIcon(R.drawable.ic_fg)
+            .setContentTitle(tr("Nouveau badge : ", "New badge: ") + title)
+            .setContentText(text)
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .build()
+        runCatching { nm.notify(BADGE_ID + (title.hashCode() and 0xFFF), n) }
     }
 
     fun cancel() {
@@ -71,5 +87,7 @@ class Notifier(private val ctx: Context) {
         private const val ID = 1
         private const val PARENTAL = "parental"
         private const val PARENTAL_ID = 3
+        private const val BADGES = "badges"
+        private const val BADGE_ID = 100
     }
 }

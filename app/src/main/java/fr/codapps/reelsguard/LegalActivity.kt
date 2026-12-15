@@ -15,8 +15,8 @@ class LegalActivity : Activity() {
         ui.applyWindow()
 
         val root = ui.column()
-        root.addView(ui.centered(ui.text("MENTIONS LÉGALES", 12f, c.muted, ui.medium).apply { letterSpacing = 0.25f }))
-        root.addView(ui.centered(ui.link("‹ Retour") { finish() }, top = 4))
+        root.addView(ui.centered(ui.text(tr("MENTIONS LÉGALES", "LEGAL NOTICE"), 12f, c.muted, ui.medium).apply { letterSpacing = 0.25f }))
+        root.addView(ui.centered(ui.link(tr("‹ Retour", "‹ Back")) { finish() }, top = 4))
 
         Legal.sections().forEach { section ->
             root.addView(ui.text(section.title, 16f, c.fg, ui.medium).apply { gravity = Gravity.START },
@@ -28,14 +28,14 @@ class LegalActivity : Activity() {
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
         }
 
-        root.addView(ui.centered(ui.link("Code source sur GitHub") { ui.open(UpdateChecker.REPO_URL) }, top = 32))
-        root.addView(ui.centered(ui.link("Texte de la licence") { ui.open(Legal.LICENSE_URL) }))
-        root.addView(ui.centered(ui.link("Vérifier les mises à jour") {
+        root.addView(ui.centered(ui.link(tr("Code source sur GitHub", "Source code on GitHub")) { ui.open(UpdateChecker.REPO_URL) }, top = 32))
+        root.addView(ui.centered(ui.link(tr("Texte de la licence", "Licence text")) { ui.open(Legal.LICENSE_URL) }))
+        if (BuildConfig.UPDATE_CHECK) root.addView(ui.centered(ui.link(tr("Vérifier les mises à jour", "Check for updates")) {
             UpdateChecker.check(this, force = true) {
                 val k = UpdateChecker.kind(this)
                 android.widget.Toast.makeText(
                     this,
-                    if (k == UpdateChecker.Kind.NONE) "Tu as la dernière version" else "Une mise à jour est disponible",
+                    if (k == UpdateChecker.Kind.NONE) tr("Tu as la dernière version", "You have the latest version") else tr("Une mise à jour est disponible", "An update is available"),
                     android.widget.Toast.LENGTH_SHORT
                 ).show()
             }

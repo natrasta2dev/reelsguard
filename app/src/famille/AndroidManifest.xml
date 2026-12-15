@@ -2,23 +2,6 @@
 <!-- Composants propres à l'édition Famille (fusionnés avec le manifeste principal). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Liste des apps installées pour que le parent choisisse celles à limiter -->
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.HOME" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <category android:name="android.intent.category.BROWSABLE" />
-            <data android:scheme="https" />
-        </intent>
-    </queries>
-
     <application>
         <activity android:name=".FamilySetupActivity" android:exported="false" />
         <activity android:name=".FamilyActivity" android:exported="false"
